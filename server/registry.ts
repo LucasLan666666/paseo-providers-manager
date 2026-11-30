@@ -159,7 +159,24 @@ export async function preparePatch(
     const deployed = env?.PPM_FINGERPRINT || previous.get(id)?.fingerprint;
     return deployed !== value.fingerprint;
   });
-  if (!removeProviders.size && !changed.length && !disable.length) return null;
+  // After the version-3 migration, agent profiles that use a retired id move
+  // to its replacement in the same patch that creates it, so no profile ever
+  // points at a missing provider. Only `provider` changes.
+  let agentProfiles: ProviderPatch["agentProfiles"];
+  if (next.renamed) {
+    const renamed = next.renamed;
+    const target = (provider: string) => {
+      const id = renamed[provider];
+      return id && wanted.has(id) ? id : undefined;
+    };
+    if (config.agentProfiles?.some((profile) => target(profile.provider)))
+      agentProfiles = config.agentProfiles.map((profile) => {
+        const id = target(profile.provider);
+        return id ? { ...profile, provider: id } : profile;
+      });
+    delete next.renamed;
+  }
+  if (!removeProviders.size && !changed.length && !disable.length && !agentProfiles) return null;
   for (const alias of [
     ...removeProviders,
     ...changed.map(([id]) => id),
@@ -214,7 +231,11 @@ export async function preparePatch(
     );
     throw error;
   }
-  return { providers, removeProviders: [...removeProviders] };
+  return {
+    providers,
+    removeProviders: [...removeProviders],
+    ...(agentProfiles ? { agentProfiles } : {}),
+  };
 }
 
 /**

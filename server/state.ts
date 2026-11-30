@@ -11,7 +11,8 @@ import {
   orderedSelection,
   resolveModel,
 } from "../shared/limits";
-import { newHandle } from "../shared/providerId";
+import { newHandle } from "./handle";
+import { providerIdFor } from "../shared/providerId";
 import { L } from "./i18n";
 
 export interface SavedConnection extends Connection {
@@ -24,6 +25,11 @@ export interface State {
   owner: string;
   connections: SavedConnection[];
   bindings: Binding[];
+  /**
+   * Provider ids replaced by the version-3 migration (old → new). The next
+   * config patch points Paseo agent profiles at the new ids, then drops this.
+   */
+  renamed?: Record<string, string>;
 }
 
 /** The version-2 layout: bindings without a handle; the provider id used the connection id. */
@@ -52,18 +58,30 @@ export function initialState(): State {
 }
 
 /**
- * Version 3 gives every binding a fixed handle for its provider id. Existing
- * bindings keep the connection id as their handle, so the ids Paseo profiles
- * already reference (ppm-<agent>-<connection id>) stay the same.
+ * Version 3 gives every binding a fixed handle for its provider id, derived
+ * from the connection name. The old ids (ppm-<agent>-<connection id>) are
+ * retired: `renamed` maps them to the new ones so the next config patch can
+ * move the Paseo agent profiles that reference them.
  */
 export function migrateState(raw: StateV1 | StateV2 | State): State {
   if (raw.version === 3) return raw;
   const v2 = raw.version === 1 ? migrateV1(raw) : raw;
   if (v2.version !== 2) throw new Error(L("此管理器数据版本无法读取。", "This version of the manager data cannot be read."));
+  const names = new Map(v2.connections.map((connection) => [connection.id, connection.name]));
+  const bindings: Binding[] = [];
+  const renamed: Record<string, string> = {};
+  for (const binding of v2.bindings) {
+    const handle = newHandle(names.get(binding.connection) ?? "", binding.agent, bindings);
+    const migrated = { ...binding, handle };
+    bindings.push(migrated);
+    renamed[`ppm-${binding.agent}-${binding.connection}`] = providerIdFor(migrated);
+  }
   return {
-    ...v2,
     version: 3,
-    bindings: v2.bindings.map((binding) => ({ ...binding, handle: binding.connection })),
+    owner: v2.owner,
+    connections: v2.connections,
+    bindings,
+    ...(bindings.length ? { renamed } : {}),
   };
 }
 

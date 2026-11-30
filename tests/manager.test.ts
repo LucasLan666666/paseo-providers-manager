@@ -2,7 +2,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Socket } from "node:net";
@@ -644,5 +644,69 @@ test("provider ids are stable: handles, switching off instead of removing, movin
     assert.deepEqual(Object.keys(g.providers), []);
   } finally {
     await g.close();
+  }
+});
+
+test("the version-3 migration retires old ids and moves agent profiles in the same patch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ppm-migrate-ids-"));
+  const id = "4384897c-81ae-4d53-8fd0-aa2f1321fd74";
+  const other = "08e22a92-7348-4869-9358-0c31832d2ba0";
+  try {
+    await writeFile(
+      join(root, "state.json"),
+      JSON.stringify({
+        version: 2,
+        owner: "owner",
+        connections: [
+          { id, name: "TokenAPI-国模", url: "http://127.0.0.1:9/v1", protocol: "chat", catalogProvider: "", hasKey: true, key: "k",
+            lastRefresh: Date.now(), error: null, models: [{ id: "m1", label: "m1", listed: true }] },
+        ],
+        bindings: [{ agent: "pi", connection: id, selected: ["m1"] }],
+      }),
+      { mode: 0o600 },
+    );
+    const old = `ppm-pi-${id}`;
+    const config = {
+      providers: {
+        [old]: { enabled: true, env: { PPM_OWNER: "owner", PPM_GENERATION: join(root, "old") } } as Record<string, unknown>,
+        "someone-else": { enabled: true },
+      } as Record<string, unknown>,
+      agentProfiles: [
+        { id: "quick-fix", name: "Quick Fix", provider: old, model: "ppm/m1", featureValues: { thinking: "high" } },
+        { id: "own", name: "Own", provider: "someone-else", model: "x" },
+        // An id with no replacement (another plugin owner, a deleted binding) is left alone.
+        { id: "stale", name: "Stale", provider: `ppm-pi-${other}`, model: "m" },
+      ],
+    };
+    const patches: Array<Record<string, unknown>> = [];
+    const api = {
+      config: {
+        get: async () => ({ config: structuredClone(config) }),
+        patch: async (patch: { providers: Record<string, unknown>; removeProviders: string[]; agentProfiles?: typeof config.agentProfiles }) => {
+          patches.push(patch);
+          Object.assign(config.providers, patch.providers);
+          for (const key of patch.removeProviders) delete config.providers[key];
+          if (patch.agentProfiles) config.agentProfiles = patch.agentProfiles;
+        },
+      },
+    } as unknown as PaseoApi;
+    const manager = new Manager(root);
+    await manager.action({ type: "refreshStale" }, api);
+    assert.equal(patches.length, 1, "providers and profiles change in one patch");
+    assert.deepEqual(Object.keys(config.providers).sort(), ["ppm-pi-tokenapi-guomo", "someone-else"]);
+    assert.deepEqual(config.agentProfiles, [
+      { id: "quick-fix", name: "Quick Fix", provider: "ppm-pi-tokenapi-guomo", model: "ppm/m1", featureValues: { thinking: "high" } },
+      { id: "own", name: "Own", provider: "someone-else", model: "x" },
+      { id: "stale", name: "Stale", provider: `ppm-pi-${other}`, model: "m" },
+    ]);
+    const saved = JSON.parse(await readFile(join(root, "state.json"), "utf8"));
+    assert.equal(saved.version, 3);
+    assert.equal(saved.renamed, undefined, "the move happens once");
+    assert.equal(saved.bindings[0].handle, "tokenapi-guomo");
+    // Later actions leave profiles alone.
+    await manager.action({ type: "fallback", connection: id, output: 512 }, api);
+    assert.ok(patches.slice(1).every((patch) => !("agentProfiles" in patch)));
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

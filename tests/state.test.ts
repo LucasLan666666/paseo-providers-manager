@@ -15,7 +15,8 @@ import {
   type SavedConnection,
 } from "../server/state";
 import { FALLBACK_LIMITS, naturalCompare, orderedSelection, resolveModel } from "../shared/limits";
-import { HANDLE_PATTERN, newHandle, providerIdFor } from "../shared/providerId";
+import { HANDLE_PATTERN, providerIdFor } from "../shared/providerId";
+import { newHandle } from "../server/handle";
 import { randomUUID } from "node:crypto";
 
 function fixture() {
@@ -150,11 +151,12 @@ test("version-1 state migrates: manual values move to the connection, agent defa
   });
   assert.equal(migrated.version, 3);
   assert.ok(!("defaults" in migrated));
-  // Migrated bindings keep the connection id as their handle: provider ids stay.
+  // Bindings get handles from the connection name; the old ids are mapped for the profile move.
   assert.deepEqual(migrated.bindings, [
-    { agent: "pi", connection: id, handle: id, selected: ["m"] },
-    { agent: "omp", connection: id, handle: id, selected: [] },
+    { agent: "pi", connection: id, handle: "c", selected: ["m"] },
+    { agent: "omp", connection: id, handle: "c", selected: [] },
   ]);
+  assert.deepEqual(migrated.renamed, { [`ppm-pi-${id}`]: "ppm-pi-c", [`ppm-omp-${id}`]: "ppm-omp-c" });
   assert.deepEqual(migrated.connections[0].settings, { m: { context: { value: 100 }, output: { value: 10 } } });
   assert.equal(migrated.connections[0].lastRefresh, null, "migrated connections refresh (and match) first");
 });
@@ -249,17 +251,32 @@ test("an interrupted daemon commit is finalized on the next read", async () => {
   }
 });
 
-test("version-2 state migrates: bindings keep the connection id as their handle", () => {
-  const id = randomUUID();
+test("version-2 state migrates: handles from connection names, old ids mapped to new ones", () => {
+  const [a, b] = [randomUUID(), randomUUID()];
+  const connection = (id: string, name: string) =>
+    ({ id, name, url: "https://x.test/v1", protocol: "chat" as const, catalogProvider: "", hasKey: false, key: "", lastRefresh: null, error: null, models: [] });
   const migrated = migrateState({
     version: 2,
     owner: "owner",
-    connections: [],
-    bindings: [{ agent: "claude", connection: id, selected: ["m"] }],
+    connections: [connection(a, "TokenAPI-claude"), connection(b, "TokenAPI-国模")],
+    bindings: [
+      { agent: "claude", connection: b, selected: ["m"] },
+      { agent: "claude", connection: a, selected: ["m"] },
+      { agent: "pi", connection: b, selected: [] },
+    ],
   });
   assert.equal(migrated.version, 3);
-  assert.equal(providerIdFor(migrated.bindings[0]), `ppm-claude-${id}`);
-  assert.match(id, HANDLE_PATTERN);
+  assert.deepEqual(migrated.bindings.map(providerIdFor), [
+    "ppm-claude-tokenapi-guomo",
+    "ppm-claude-tokenapi-claude",
+    "ppm-pi-tokenapi-guomo",
+  ]);
+  assert.deepEqual(migrated.renamed, {
+    [`ppm-claude-${b}`]: "ppm-claude-tokenapi-guomo",
+    [`ppm-claude-${a}`]: "ppm-claude-tokenapi-claude",
+    [`ppm-pi-${b}`]: "ppm-pi-tokenapi-guomo",
+  });
+  for (const binding of migrated.bindings) assert.match(binding.handle, HANDLE_PATTERN);
 });
 
 test("new handles come from the connection name and are unique per agent", () => {
@@ -269,8 +286,13 @@ test("new handles come from the connection name and are unique per agent", () =>
   ];
   assert.equal(newHandle("TokenAPI-claude", "pi", taken), "tokenapi-claude");
   assert.equal(newHandle("TokenAPI-claude", "claude", taken), "tokenapi-claude-2");
-  assert.equal(newHandle("TokenAPI-国模", "pi", taken), "tokenapi-2");
-  assert.equal(newHandle("国模", "pi", taken), "gateway");
+  assert.equal(newHandle("TokenAPI", "pi", taken), "tokenapi-2");
+  // Chinese becomes pinyin, one word per run of characters.
+  assert.equal(newHandle("TokenAPI-国模", "pi", taken), "tokenapi-guomo");
+  assert.equal(newHandle("国模API网关", "pi", taken), "guomo-api-wangguan");
+  assert.equal(newHandle("绿色", "pi", taken), "lvse");
+  // Nothing usable (emoji, kana) falls back to "gateway".
+  assert.equal(newHandle("🚀ゲート", "pi", taken), "gateway");
   assert.equal(newHandle("  My  Gateway!! ", "pi", taken), "my-gateway");
   const long = newHandle("a".repeat(39) + "-" + "b".repeat(30), "pi", []);
   assert.equal(long, "a".repeat(39));

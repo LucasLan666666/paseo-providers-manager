@@ -29,14 +29,14 @@ Manual values win; when an online value changes later, you can compare both and 
 
 ## Provider IDs
 
-Each enabled agent + connection pair is one Paseo provider. Its ID, such as `ppm-claude-tokenapi-claude`, is shown on the connection card and can be copied into an agent profile. The ID is derived from the connection name when the pair is created and never changes after that:
+Each enabled agent + connection pair is one Paseo provider. Its ID, such as `ppm-claude-tokenapi-claude`, is shown on the connection card and can be copied into an agent profile. The ID is derived from the connection name when the pair is created, with Chinese written as pinyin (`TokenAPI-国模` → `tokenapi-guomo`), and never changes after that:
 
 - Renaming the connection or changing its URL or key keeps the ID.
 - "Switch connection" on the card moves the agent to another gateway under the same ID, so profiles that reference it use the new gateway.
 - Clearing all models only switches the provider off; it keeps its ID and comes back when you select models again.
 - Only "Remove from this agent" or deleting the connection deletes the provider.
 
-Pairs created by earlier versions keep their existing IDs, which end in the connection UUID.
+Upgrading from an earlier version replaces the old IDs, which end in the connection UUID, with IDs that follow this rule; agent profiles that use an old ID move to the new one in the same config write. Existing session records keep the old ID, so resuming those sessions may fail.
 
 ## Testing
 
