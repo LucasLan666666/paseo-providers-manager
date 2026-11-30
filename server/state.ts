@@ -11,6 +11,7 @@ import {
   orderedSelection,
   resolveModel,
 } from "../shared/limits";
+import { newHandle } from "../shared/providerId";
 import { L } from "./i18n";
 
 export interface SavedConnection extends Connection {
@@ -19,10 +20,18 @@ export interface SavedConnection extends Connection {
   errorTexts?: { zh: string; en: string };
 }
 export interface State {
-  version: 2;
+  version: 3;
   owner: string;
   connections: SavedConnection[];
   bindings: Binding[];
+}
+
+/** The version-2 layout: bindings without a handle; the provider id used the connection id. */
+interface StateV2 {
+  version: 2;
+  owner: string;
+  connections: SavedConnection[];
+  bindings: Array<Omit<Binding, "handle">>;
 }
 
 /** The version-1 layout: limits per binding plus per-agent defaults. */
@@ -31,7 +40,7 @@ interface StateV1 {
   owner: string;
   connections: SavedConnection[];
   bindings: Array<
-    Binding & {
+    Omit<Binding, "handle"> & {
       overrides?: Record<string, { context?: { value: number; ack?: number }; output?: { value: number; ack?: number } }>;
     }
   >;
@@ -39,7 +48,23 @@ interface StateV1 {
 }
 
 export function initialState(): State {
-  return { version: 2, owner: randomUUID(), connections: [], bindings: [] };
+  return { version: 3, owner: randomUUID(), connections: [], bindings: [] };
+}
+
+/**
+ * Version 3 gives every binding a fixed handle for its provider id. Existing
+ * bindings keep the connection id as their handle, so the ids Paseo profiles
+ * already reference (ppm-<agent>-<connection id>) stay the same.
+ */
+export function migrateState(raw: StateV1 | StateV2 | State): State {
+  if (raw.version === 3) return raw;
+  const v2 = raw.version === 1 ? migrateV1(raw) : raw;
+  if (v2.version !== 2) throw new Error(L("此管理器数据版本无法读取。", "This version of the manager data cannot be read."));
+  return {
+    ...v2,
+    version: 3,
+    bindings: v2.bindings.map((binding) => ({ ...binding, handle: binding.connection })),
+  };
 }
 
 /**
@@ -48,15 +73,14 @@ export function initialState(): State {
  * values move from the bindings to their connection; when two agents disagree
  * the first binding wins.
  */
-export function migrateState(raw: StateV1 | State): State {
-  if (raw.version === 2) return raw;
+function migrateV1(raw: StateV1): StateV2 {
   if (raw.version !== 1) throw new Error(L("此管理器数据版本无法读取。", "This version of the manager data cannot be read."));
   // lastRefresh = null makes every connection stale, so the automatic refresh
   // on the next page open runs the models.dev name matching before the configs
   // are regenerated (without it they would start on the 128K / 16K fallback).
   const connections = raw.connections.map((connection) => ({ ...connection, lastRefresh: null }));
   const byId = new Map(connections.map((connection) => [connection.id, connection]));
-  const bindings: Binding[] = [];
+  const bindings: StateV2["bindings"] = [];
   for (const { overrides, ...binding } of raw.bindings) {
     bindings.push(binding);
     const connection = byId.get(binding.connection);
@@ -96,7 +120,8 @@ export function getBinding(state: State, agent: AgentId, connection: string) {
     (item) => item.agent === agent && item.connection === connection,
   );
   if (!binding) {
-    binding = { agent, connection, selected: [] };
+    const { name } = findConnection(state, connection);
+    binding = { agent, connection, handle: newHandle(name, agent, state.bindings), selected: [] };
     state.bindings.push(binding);
   }
   return binding;

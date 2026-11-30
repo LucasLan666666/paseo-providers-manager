@@ -119,7 +119,7 @@ test("connection settings isolate alias mappings and preserve an explicit reason
       models: [{ id: alias, label: alias, listed: true }, { id: "gpt-6-luna", label: "Luna", listed: true }],
     });
     state.connections.push({ ...saved, key: "" });
-    state.bindings.push({ agent: "codex", connection: id, selected: [alias, "gpt-6-luna"] });
+    state.bindings.push({ agent: "codex", connection: id, handle: id, selected: [alias, "gpt-6-luna"] });
   }
   for (const [offset, binding] of state.bindings.entries()) {
     const models = resolvedModels(state, binding);

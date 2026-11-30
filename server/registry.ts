@@ -11,12 +11,12 @@ import { fxProvider } from "./fx";
 import { agents } from "./agents";
 import { findConnection, resolvedModels, type State } from "./state";
 import { L } from "./i18n";
+import { providerIdFor } from "../shared/providerId";
 
 /** Unreferenced generation directories are kept briefly for running sessions. */
 const GENERATION_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const aliasFor = (binding: Pick<Binding, "agent" | "connection">) =>
-  `ppm-${binding.agent}-${binding.connection}`;
+export const aliasFor = providerIdFor;
 
 const hashOf = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -40,15 +40,28 @@ const GENERATOR_VERSIONS: Partial<Record<Binding["agent"], number>> = {
   antigravity: 3,
 };
 
+interface Planned {
+  binding: Binding;
+  fingerprint: string;
+  /**
+   * A binding without selected models keeps its provider switched off instead
+   * of removing it, so Paseo profiles that reference the id don't lose it.
+   */
+  enabled: boolean;
+}
+
 /**
  * `fingerprint` covers everything a generated config depends on. It is stored
  * in the provider env as PPM_FINGERPRINT, so a later generator change can be
  * detected against what is actually deployed.
  */
 function plan(state: State, options: { lenient?: boolean; codexSalt?: string } = {}) {
-  const aliases = new Map<string, { binding: Binding; fingerprint: string }>();
+  const aliases = new Map<string, Planned>();
   for (const binding of state.bindings) {
-    if (!binding.selected.length) continue;
+    if (!binding.selected.length) {
+      aliases.set(aliasFor(binding), { binding, fingerprint: "disabled", enabled: false });
+      continue;
+    }
     try {
       const conn = findConnection(state, binding.connection);
       const agent = agents.find((item) => item.id === binding.agent)!;
@@ -68,13 +81,14 @@ function plan(state: State, options: { lenient?: boolean; codexSalt?: string } =
       aliases.set(aliasFor(binding), {
         binding,
         fingerprint: hashOf([conn.name, conn.url, conn.protocol, conn.key, models, ...salt]),
+        enabled: true,
       });
     } catch (error) {
       // The committed state is only planned to know what is deployed. If it no
       // longer validates (an older rule set), it must not block the action that
       // repairs it: the alias is treated as existing but out of date.
       if (!options.lenient) throw error;
-      aliases.set(aliasFor(binding), { binding, fingerprint: "invalid" });
+      aliases.set(aliasFor(binding), { binding, fingerprint: "invalid", enabled: true });
     }
   }
   return aliases;
@@ -107,7 +121,8 @@ export async function preparePatch(
   // plugin state still has the binding. Regenerate it instead of trusting the
   // fingerprint alone.
   const broken = new Set<string>();
-  for (const [id] of wanted) {
+  for (const [id, { enabled }] of wanted) {
+    if (!enabled) continue;
     const entry = config.providers[id];
     if (!entry) {
       broken.add(id);
@@ -130,17 +145,25 @@ export async function preparePatch(
   // Compare against what is deployed, not against a fingerprint recomputed from
   // the committed state: a recomputation uses today's generator on both sides
   // and can never notice that a config was written by an older generator.
+  // Switching a provider off keeps its last generated config; one that was
+  // never deployed has nothing to keep.
+  const disable = [...wanted]
+    .filter(([id, value]) => !value.enabled && config.providers[id] && config.providers[id].enabled !== false)
+    .map(([id]) => id);
   const changed = [...wanted].filter(([id, value]) => {
+    if (!value.enabled) return false;
     if (broken.has(id)) return true;
+    if (config.providers[id]?.enabled === false) return true;
     const env = config.providers[id]?.env as Record<string, string> | undefined;
     // Providers generated before PPM_FINGERPRINT existed used the same formula.
     const deployed = env?.PPM_FINGERPRINT || previous.get(id)?.fingerprint;
     return deployed !== value.fingerprint;
   });
-  if (!removeProviders.size && !changed.length) return null;
+  if (!removeProviders.size && !changed.length && !disable.length) return null;
   for (const alias of [
     ...removeProviders,
     ...changed.map(([id]) => id),
+    ...disable,
   ]) {
     const entry = config.providers[alias];
     const env = entry?.env as Record<string, string> | undefined;
@@ -150,6 +173,9 @@ export async function preparePatch(
       );
   }
   const providers: NonNullable<ProviderPatch["providers"]> = {};
+  // The whole entry is written back: Paseo deep-merges it, and a full entry
+  // stays correct even where a patch would replace it.
+  for (const id of disable) providers[id] = { ...config.providers[id], enabled: false };
   const dirs: string[] = [];
   try {
     for (const [id, { binding }] of changed) {

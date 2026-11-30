@@ -40,6 +40,8 @@ export function AgentView({
   onDeleteConnection,
   onRefreshConnection,
   onTestConnection,
+  onMoveBinding,
+  onUnbind,
   onOpenLibrary,
 }: {
   snapshot: Snapshot;
@@ -53,6 +55,8 @@ export function AgentView({
   onDeleteConnection: (connection: Connection) => void;
   onRefreshConnection: (connection: Connection) => void;
   onTestConnection: (connection: Connection) => void;
+  onMoveBinding: (connection: Connection) => void;
+  onUnbind: (connection: Connection) => void;
   onOpenLibrary: () => void;
 }) {
   const { theme, compact } = useLayout();
@@ -157,6 +161,8 @@ export function AgentView({
                 onRefresh={() => onRefreshConnection(connection)}
                 onTest={() => onTestConnection(connection)}
                 onDelete={() => onDeleteConnection(connection)}
+                onMove={() => onMoveBinding(connection)}
+                onUnbind={() => onUnbind(connection)}
               />
             );
           })

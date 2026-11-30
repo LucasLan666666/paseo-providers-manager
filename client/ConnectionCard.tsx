@@ -2,6 +2,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import type { Binding, Connection, Model, Protocol, Snapshot } from "../shared/contracts";
 import { counterpartProtocol } from "../shared/protocols";
+import { providerIdFor } from "../shared/providerId";
 import {
   conflictsFor,
   freshModels,
@@ -47,6 +48,8 @@ export function BoundConnectionCard({
   onRefresh,
   onTest,
   onDelete,
+  onMove,
+  onUnbind,
 }: {
   snapshot: Snapshot;
   connection: Connection;
@@ -57,6 +60,10 @@ export function BoundConnectionCard({
   onRefresh: () => void;
   onTest: () => void;
   onDelete: () => void;
+  /** Point this agent's provider at another connection (the id stays). */
+  onMove: () => void;
+  /** Remove the connection from this agent only. */
+  onUnbind: () => void;
 }) {
   const { theme, compact } = useLayout();
   const { tr, lang } = useTr();
@@ -119,8 +126,29 @@ export function BoundConnectionCard({
             </Text>
             <CopyButton text={connection.url} label={tr("复制地址", "Copy URL")} />
           </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Text style={t.tiny}>Provider ID</Text>
+            <Text style={[t.mono, { flexShrink: 1 }]} numberOfLines={1} testID={`ppm-provider-id-${connection.id}`}>
+              {providerIdFor(binding)}
+            </Text>
+            <CopyButton text={providerIdFor(binding)} label={tr("复制 ID", "Copy ID")} />
+          </View>
         </View>
         <View style={{ flexDirection: "row", gap: 1 }}>
+          <IconBtn
+            icon="ArrowLeftRight"
+            label={tr("切换到其他连接（Provider ID 不变）", "Switch to another connection (provider ID stays)")}
+            onPress={onMove}
+            disabled={Boolean(busy)}
+            testID={`ppm-move-binding-${connection.id}`}
+          />
+          <IconBtn
+            icon="Unlink"
+            label={tr(`从此 Agent 移除 ${connection.name}`, `Remove ${connection.name} from this agent`)}
+            onPress={onUnbind}
+            disabled={Boolean(busy)}
+            testID={`ppm-unbind-${connection.id}`}
+          />
           <IconBtn icon="Pencil" label={tr(`编辑 ${connection.name}`, `Edit ${connection.name}`)} onPress={onEdit} />
           <IconBtn
             icon="Trash2"
@@ -137,6 +165,9 @@ export function BoundConnectionCard({
           tone={binding.selected.length ? "accent" : "warning"}
           icon="ListChecks"
         />
+        {binding.selected.length ? null : (
+          <Badge label={tr("Provider 已停用", "Provider off")} tone="warning" />
+        )}
         {connection.catalogProvider ? (
           <Badge label={tr(`目录 ${connection.catalogProvider}`, `Catalog ${connection.catalogProvider}`)} icon="Database" />
         ) : null}
@@ -290,7 +321,12 @@ export function BoundConnectionCard({
           >
             <View style={{ flex: 1 }}>
               <Text style={t.bodyStrong}>{tr("尚未选择模型", "No models selected")}</Text>
-              <Text style={t.tiny}>{tr("为该 Agent 选择此连接允许使用的模型与限额。", "Choose which models of this connection the agent may use, and their limits.")}</Text>
+              <Text style={t.tiny}>
+                {tr(
+                  "为该 Agent 选择此连接允许使用的模型与限额。没有选中模型时 Provider 保持停用，ID 保留。",
+                  "Choose which models of this connection the agent may use, and their limits. Without models the provider stays off and keeps its ID.",
+                )}
+              </Text>
             </View>
             <Btn label={tr("选择模型", "Choose models")} size="sm" variant="primary" onPress={onManage} />
           </View>

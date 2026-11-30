@@ -46,9 +46,11 @@ export class Storage {
         const env = config.providers[id]?.env as
           | Record<string, string>
           | undefined;
+        // A kept provider is only switched off: compare `enabled` as well.
         return (
           env?.PPM_GENERATION ===
-          (entry.env as Record<string, string>).PPM_GENERATION
+            (entry.env as Record<string, string>).PPM_GENERATION &&
+          (config.providers[id]?.enabled ?? true) === (entry.enabled ?? true)
         );
       }) &&
       (pending.patch.removeProviders ?? []).every(
@@ -64,7 +66,7 @@ export class Storage {
     if (pending) await this.settle(pending, paseo);
     const raw = await optionalJson<Parameters<typeof migrateState>[0]>(this.statePath);
     if (!raw) return initialState();
-    if (raw.version !== 2) {
+    if (raw.version !== 3) {
       // Keep the old file once so an older plugin build can be restored by hand.
       const backup = join(this.root, `state.v${raw.version}.backup.json`);
       await copyFile(this.statePath, backup)

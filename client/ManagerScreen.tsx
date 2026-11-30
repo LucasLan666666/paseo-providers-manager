@@ -17,6 +17,8 @@ import { ConnectionLibrary } from "./ConnectionLibrary";
 import { agentsUsing, bindingFor, connectionById } from "./derive";
 import { count, protocolLabel } from "./format";
 import { ModelSheet } from "./ModelSheet";
+import { MoveBindingSheet } from "./MoveBindingSheet";
+import { providerIdFor } from "../shared/providerId";
 import {
   readScreenMemory,
   rememberAgent,
@@ -106,6 +108,9 @@ function Manager(props: PluginScreenProps) {
   );
   const [form, setForm] = useState<ScreenForm | null>(boot.form);
   const [deleteTarget, setDeleteTarget] = useState<Connection | null>(null);
+  /** The connection whose binding (for the current agent) is being switched or removed. */
+  const [moveFrom, setMoveFrom] = useState<Connection | null>(null);
+  const [unbindTarget, setUnbindTarget] = useState<Connection | null>(null);
   const [autoErrorDismissed, setAutoErrorDismissed] = useState(false);
 
   const activeAgentId = agentId ?? snapshot?.agents[0]?.id ?? null;
@@ -274,6 +279,32 @@ function Manager(props: PluginScreenProps) {
     if (form?.kind === "edit" && form.connectionId === target.id) closeForm();
   };
 
+  const moveBinding = moveFrom && descriptor && snapshot ? bindingFor(snapshot, descriptor.id, moveFrom.id) : undefined;
+  const unbindBinding =
+    unbindTarget && descriptor && snapshot ? bindingFor(snapshot, descriptor.id, unbindTarget.id) : undefined;
+
+  const confirmMove = async (to: Connection) => {
+    if (!moveFrom || !descriptor) return;
+    const ok = await manager.run(
+      { type: "moveBinding", agent: descriptor.id, connection: moveFrom.id, to: to.id },
+      { key: "moveBinding", errorPrefix: tr("切换连接失败", "Switching the connection failed") },
+    );
+    if (!ok) return;
+    if (modelConnectionId === moveFrom.id) closeModels();
+    setMoveFrom(null);
+  };
+
+  const confirmUnbind = async () => {
+    if (!unbindTarget || !descriptor) return;
+    const ok = await manager.run(
+      { type: "removeBinding", agent: descriptor.id, connection: unbindTarget.id },
+      { key: "removeBinding", errorPrefix: tr("移除失败", "Removing failed") },
+    );
+    if (!ok) return;
+    if (modelConnectionId === unbindTarget.id) closeModels();
+    setUnbindTarget(null);
+  };
+
   const body =
     view === "library" || !descriptor ? (
       snapshot ? (
@@ -304,6 +335,8 @@ function Manager(props: PluginScreenProps) {
         onDeleteConnection={setDeleteTarget}
         onRefreshConnection={refreshConnection}
         onTestConnection={testConnection}
+        onMoveBinding={setMoveFrom}
+        onUnbind={setUnbindTarget}
         onOpenLibrary={() => changeView("library")}
       />
     );
@@ -501,6 +534,36 @@ function Manager(props: PluginScreenProps) {
         busy={busy === "saveConnection"}
       />
 
+      {snapshot && descriptor && moveFrom && moveBinding ? (
+        <MoveBindingSheet
+          snapshot={snapshot}
+          agent={descriptor}
+          from={moveFrom}
+          binding={moveBinding}
+          pending={busy === "moveBinding"}
+          onMove={(to) => void confirmMove(to)}
+          onClose={() => setMoveFrom(null)}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={Boolean(unbindTarget && unbindBinding && descriptor)}
+        title={tr("从此 Agent 移除连接？", "Remove the connection from this agent?")}
+        description={
+          unbindTarget && unbindBinding && descriptor
+            ? tr(
+                `将从 ${descriptor.label} 移除 ${unbindTarget.name}，并删除 Paseo provider ${providerIdFor(unbindBinding)}；引用它的 Profile 会失效。连接本身和其他 Agent 不受影响。如果只想暂时不用，可以取消全部模型（Provider 停用但保留 ID），或切换到其他连接。`,
+                `${unbindTarget.name} is removed from ${descriptor.label} and the Paseo provider ${providerIdFor(unbindBinding)} is deleted; profiles that reference it stop working. The connection and other agents are not affected. To pause it instead, clear its models (the provider is switched off and keeps its ID), or switch to another connection.`,
+              )
+            : ""
+        }
+        confirmLabel={tr("移除", "Remove")}
+        pending={busy === "removeBinding"}
+        onConfirm={() => void confirmUnbind()}
+        onCancel={() => setUnbindTarget(null)}
+        testID="ppm-unbind-connection"
+      />
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title={tr("删除连接？", "Delete the connection?")}
@@ -510,11 +573,11 @@ function Manager(props: PluginScreenProps) {
                 const using = snapshot ? agentsUsing(snapshot, deleteTarget.id).length : 0;
                 return tr(
                   `将永久删除 ${deleteTarget.name} 及其密钥。${
-                    using ? `这会同时从 ${using} 个 Agent 移除该连接和模型选择。` : "当前没有 Agent 使用它。"
+                    using ? `这会同时从 ${using} 个 Agent 移除该连接和模型选择，并删除对应的 Paseo provider，引用它们的 Profile 会失效。若要保留 Provider ID，请先在 Agent 页面把它们切换到其他连接。` : "当前没有 Agent 使用它。"
                   }此操作无法撤销。`,
                   `${deleteTarget.name} and its key will be deleted permanently. ${
                     using
-                      ? `It is also removed from ${using} ${using === 1 ? "agent" : "agents"}, with their model selection.`
+                      ? `It is also removed from ${using} ${using === 1 ? "agent" : "agents"}, with their model selection, and their Paseo providers are deleted; profiles that reference them stop working. To keep the provider IDs, switch those agents to another connection first.`
                       : "No agent uses it."
                   } This cannot be undone.`,
                 );

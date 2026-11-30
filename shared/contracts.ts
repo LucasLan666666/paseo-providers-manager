@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { langSchema } from "./i18n";
+import { HANDLE_PATTERN } from "./providerId";
 
 /** The client's resolved language; optional so an older client still works. */
 const withLang = z.object({ lang: langSchema.optional() });
@@ -115,6 +116,8 @@ export const connectionSchema = z.object({
 export const bindingSchema = z.object({
   agent,
   connection: z.uuid(),
+  /** Fixed part of the Paseo provider id (ppm-<agent>-<handle>); never changes. */
+  handle: z.string().regex(HANDLE_PATTERN),
   selected: z.array(id),
   /** Model new sessions start with; absent means the first selected chat model. */
   default: id.optional(),
@@ -192,6 +195,10 @@ const action = z.discriminatedUnion("type", [
     models: z.array(id).min(1).max(200),
   }),
   z.object({ type: z.literal("testConnection"), connection }),
+  /** Point the agent's binding at another connection; its provider id stays. */
+  z.object({ type: z.literal("moveBinding"), agent, connection, to: connection }),
+  /** Remove the agent's binding and its Paseo provider. */
+  z.object({ type: z.literal("removeBinding"), agent, connection }),
 ]);
 export type Action = z.infer<typeof action>;
 export type Snapshot = z.infer<typeof snapshot>;

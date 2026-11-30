@@ -399,6 +399,60 @@ export class Manager {
           }
           if (targets.length > 1)
             message = L(`已更新 ${targets.length} 个 Agent 的模型配置`, `Updated the models of ${count(targets.length, "agent", "agents")}`);
+          else if (!selected.length)
+            message = L(
+              "已取消全部模型。provider 已停用但保留 id，重新选择模型即可恢复。",
+              "All models cleared. The provider is switched off but keeps its id; select models again to restore it.",
+            );
+          break;
+        }
+        case "moveBinding": {
+          const from = findConnection(next, action.connection);
+          const to = findConnection(next, action.to);
+          const binding = next.bindings.find(
+            (b) => b.agent === action.agent && b.connection === from.id,
+          );
+          if (!binding)
+            throw new Error(L("找不到该 Agent 在此连接上的配置，请刷新管理页。", "This agent has no configuration on the connection. Refresh the page."));
+          const descriptor = agents.find((a) => a.id === action.agent)!;
+          if (to.id === from.id) break;
+          if (!descriptor.protocols.includes(to.protocol))
+            throw new Error(
+              L(`${descriptor.label} 不支持 ${to.name} 的协议。`, `${descriptor.label} does not support the protocol of ${to.name}.`),
+            );
+          if (next.bindings.some((b) => b.agent === action.agent && b.connection === to.id))
+            throw new Error(
+              L(
+                `${descriptor.label} 已在 ${to.name} 上有配置，请先移除它再切换。`,
+                `${descriptor.label} is already configured on ${to.name}. Remove that one before switching.`,
+              ),
+            );
+          // The handle stays, so the Paseo provider id does too. Models the new
+          // connection does not offer are dropped from the selection.
+          const known = new Set(to.models.map((model) => model.id));
+          const dropped = binding.selected.filter((id) => !known.has(id));
+          binding.connection = to.id;
+          binding.selected = binding.selected.filter((id) => known.has(id));
+          if (binding.default && !known.has(binding.default)) delete binding.default;
+          message = L(`已切换到 ${to.name}，provider id 不变。`, `Switched to ${to.name}; the provider id is unchanged.`);
+          if (dropped.length) {
+            message += L(
+              `\n${dropped.length} 个模型在新连接上不存在，已取消选择：${dropped.slice(0, 5).join("、")}${dropped.length > 5 ? " 等" : ""}`,
+              `\n${count(dropped.length, "model is", "models are")} not offered by the new connection and were deselected: ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? " and more" : ""}`,
+            );
+            level = "warning";
+          }
+          break;
+        }
+        case "removeBinding": {
+          const conn = findConnection(next, action.connection);
+          const before = next.bindings.length;
+          next.bindings = next.bindings.filter(
+            (b) => !(b.agent === action.agent && b.connection === conn.id),
+          );
+          if (next.bindings.length === before)
+            throw new Error(L("找不到该 Agent 在此连接上的配置，请刷新管理页。", "This agent has no configuration on the connection. Refresh the page."));
+          message = L(`已从此 Agent 移除 ${conn.name}。`, `Removed ${conn.name} from this agent.`);
           break;
         }
         case "settings":

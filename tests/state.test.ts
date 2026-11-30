@@ -15,6 +15,7 @@ import {
   type SavedConnection,
 } from "../server/state";
 import { FALLBACK_LIMITS, naturalCompare, orderedSelection, resolveModel } from "../shared/limits";
+import { HANDLE_PATTERN, newHandle, providerIdFor } from "../shared/providerId";
 import { randomUUID } from "node:crypto";
 
 function fixture() {
@@ -147,11 +148,12 @@ test("version-1 state migrates: manual values move to the connection, agent defa
       { agent: "omp", connection: id, selected: [], overrides: { m: { context: { value: 999 }, output: { value: 10 } } } },
     ],
   });
-  assert.equal(migrated.version, 2);
+  assert.equal(migrated.version, 3);
   assert.ok(!("defaults" in migrated));
+  // Migrated bindings keep the connection id as their handle: provider ids stay.
   assert.deepEqual(migrated.bindings, [
-    { agent: "pi", connection: id, selected: ["m"] },
-    { agent: "omp", connection: id, selected: [] },
+    { agent: "pi", connection: id, handle: id, selected: ["m"] },
+    { agent: "omp", connection: id, handle: id, selected: [] },
   ]);
   assert.deepEqual(migrated.connections[0].settings, { m: { context: { value: 100 }, output: { value: 10 } } });
   assert.equal(migrated.connections[0].lastRefresh, null, "migrated connections refresh (and match) first");
@@ -199,7 +201,7 @@ test("private state and rollback when daemon rejects alias changes", async () =>
     );
     assert.equal((await store.load(api)).connections[0].name, "Local");
     assert.equal((await stat(join(root, "state.json"))).mode & 0o777, 0o600);
-    assert.equal(JSON.parse(await readFile(join(root, "state.json"), "utf8")).version, 2);
+    assert.equal(JSON.parse(await readFile(join(root, "state.json"), "utf8")).version, 3);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -215,7 +217,7 @@ test("loading a version-1 file migrates it and keeps a private backup", async ()
     );
     const api = { config: { get: async () => ({ config: { providers: {} } }) } } as unknown as PaseoApi;
     const loaded = await new Storage(root).load(api);
-    assert.equal(loaded.version, 2);
+    assert.equal(loaded.version, 3);
     const backup = join(root, "state.v1.backup.json");
     assert.equal(JSON.parse(await readFile(backup, "utf8")).version, 1);
     assert.equal((await stat(backup)).mode & 0o777, 0o600);
@@ -245,4 +247,32 @@ test("an interrupted daemon commit is finalized on the next read", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("version-2 state migrates: bindings keep the connection id as their handle", () => {
+  const id = randomUUID();
+  const migrated = migrateState({
+    version: 2,
+    owner: "owner",
+    connections: [],
+    bindings: [{ agent: "claude", connection: id, selected: ["m"] }],
+  });
+  assert.equal(migrated.version, 3);
+  assert.equal(providerIdFor(migrated.bindings[0]), `ppm-claude-${id}`);
+  assert.match(id, HANDLE_PATTERN);
+});
+
+test("new handles come from the connection name and are unique per agent", () => {
+  const taken = [
+    { agent: "claude" as const, handle: "tokenapi-claude" },
+    { agent: "pi" as const, handle: "tokenapi" },
+  ];
+  assert.equal(newHandle("TokenAPI-claude", "pi", taken), "tokenapi-claude");
+  assert.equal(newHandle("TokenAPI-claude", "claude", taken), "tokenapi-claude-2");
+  assert.equal(newHandle("TokenAPI-国模", "pi", taken), "tokenapi-2");
+  assert.equal(newHandle("国模", "pi", taken), "gateway");
+  assert.equal(newHandle("  My  Gateway!! ", "pi", taken), "my-gateway");
+  const long = newHandle("a".repeat(39) + "-" + "b".repeat(30), "pi", []);
+  assert.equal(long, "a".repeat(39));
+  for (const handle of ["tokenapi-claude-2", "gateway", "my-gateway", long]) assert.match(handle, HANDLE_PATTERN);
 });
