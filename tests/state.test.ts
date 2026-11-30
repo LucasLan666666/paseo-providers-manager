@@ -157,7 +157,7 @@ test("version-1 state migrates: manual values move to the connection, agent defa
     { agent: "pi", connection: id, selected: ["m"] },
     { agent: "omp", connection: id, selected: [] },
   ]);
-  assert.deepEqual(migrated.renamed, { [`ppm-pi-${id}`]: "ppm-pi-c", [`ppm-omp-${id}`]: "ppm-omp-c" });
+  assert.deepEqual(migrated.renamed, { [`ppm-pi-${id}`]: "pm-pi-c", [`ppm-omp-${id}`]: "pm-omp-c" });
   assert.deepEqual(migrated.connections[0].settings, { m: { context: { value: 100 }, output: { value: 10 } } });
   assert.equal(migrated.connections[0].lastRefresh, null, "migrated connections refresh (and match) first");
 });
@@ -270,12 +270,12 @@ test("version-2 state migrates: ids from connection names, old ids mapped, clash
   assert.equal(migrated.version, 3);
   assert.deepEqual(migrated.connections.map((conn) => conn.name), ["TokenAPI-claude", "TokenAPI-国模", "tokenapi claude 2"]);
   assert.deepEqual(migrated.renamed, {
-    [`ppm-claude-${b}`]: "ppm-claude-tokenapi-guomo",
-    [`ppm-claude-${a}`]: "ppm-claude-tokenapi-claude",
-    [`ppm-pi-${b}`]: "ppm-pi-tokenapi-guomo",
-    [`ppm-pi-${c}`]: "ppm-pi-tokenapi-claude-2",
+    [`ppm-claude-${b}`]: "pm-claude-tokenapi-guomo",
+    [`ppm-claude-${a}`]: "pm-claude-tokenapi-claude",
+    [`ppm-pi-${b}`]: "pm-pi-tokenapi-guomo",
+    [`ppm-pi-${c}`]: "pm-pi-tokenapi-claude-2",
   });
-  assert.equal(providerIdOf(migrated, migrated.bindings[3]), "ppm-pi-tokenapi-claude-2");
+  assert.equal(providerIdOf(migrated, migrated.bindings[3]), "pm-pi-tokenapi-claude-2");
 });
 
 test("connection slugs: lowercase ASCII words, Chinese as pinyin", () => {

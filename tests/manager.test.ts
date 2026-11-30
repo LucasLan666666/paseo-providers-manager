@@ -41,7 +41,7 @@ test("catalog refresh, opt-in selection, shared bindings, conflicts, delisting a
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const root = await mkdtemp(join(tmpdir(), "ppm-manager-"));
+  const root = await mkdtemp(join(tmpdir(), "pm-manager-"));
   const address = server.address();
   assert.ok(address && typeof address === "object");
   const providers: Record<string, unknown> = {
@@ -86,15 +86,15 @@ test("catalog refresh, opt-in selection, shared bindings, conflicts, delisting a
       },
       api,
     );
-    assert.ok(providers["ppm-fx-local"]);
+    assert.ok(providers["pm-fx-local"]);
     // A provider entry can be lost while the binding survives; the next save
     // must regenerate it instead of assuming the fingerprint is still present.
-    delete providers["ppm-fx-local"];
+    delete providers["pm-fx-local"];
     await m.action(
       { type: "selection", ...params, selected: ["model"] },
       api,
     );
-    assert.ok(providers["ppm-fx-local"]);
+    assert.ok(providers["pm-fx-local"]);
     const tested = await m.action(
       { type: "testConnection", connection },
       api,
@@ -206,7 +206,7 @@ async function gateway(rows: () => unknown[], options: GatewayOptions = {}) {
       },
     },
   } as unknown as PaseoApi;
-  const root = await mkdtemp(join(tmpdir(), "ppm-manager-"));
+  const root = await mkdtemp(join(tmpdir(), "pm-manager-"));
   const manager = new Manager(root);
   return {
     port: address.port,
@@ -244,7 +244,7 @@ test("test all models passes with fallback limits; real problems are warnings", 
     const connection = await g.save();
     // The gateway reports no limits; Pi gets the connection fallback (128K / 16K).
     await g.manager.action({ type: "selection", agent: "pi", connection, selected: ["m1"] }, g.api);
-    assert.ok(g.providers["ppm-pi-relay"]);
+    assert.ok(g.providers["pm-pi-relay"]);
     const passed = await g.manager.action({ type: "testConnection", connection }, g.api);
     assert.match(passed.message, /全部通过/);
     assert.equal(passed.level, undefined);
@@ -314,7 +314,7 @@ test("providers are compared against the deployed PPM_FINGERPRINT", async () => 
   try {
     const connection = await g.save("responses", { url: `http://127.0.0.1:${g.port}` });
     await g.manager.action({ type: "selection", agent: "codex", connection, selected: ["m1"] }, g.api);
-    const entry = () => g.providers["ppm-codex-relay"] as { env: Record<string, string>; command: string[] };
+    const entry = () => g.providers["pm-codex-relay"] as { env: Record<string, string>; command: string[] };
     const env = () => entry().env;
     assert.ok(
       entry().command.some((arg) => /^model_providers\.ppm\.base_url="http:\/\/127\.0\.0\.1:\d+"$/.test(arg)),
@@ -383,7 +383,7 @@ test("selection sets the default model, orders the picker and can apply to other
       assert.deepEqual(binding?.selected, ["zeta", "alpha", "beta"]);
       assert.equal(binding?.default, "beta");
     }
-    const pi = g.providers["ppm-pi-relay"] as { models: Array<{ id: string; isDefault?: boolean }> };
+    const pi = g.providers["pm-pi-relay"] as { models: Array<{ id: string; isDefault?: boolean }> };
     assert.deepEqual(pi.models.map((m) => m.id), ["ppm/beta", "ppm/alpha", "ppm/zeta"]);
     assert.equal(pi.models[0].isDefault, true);
     await assert.rejects(
@@ -565,7 +565,7 @@ test("refreshStale regenerates outdated provider configs even when catalogs are 
   try {
     const connection = await g.save("chat", { url: `http://127.0.0.1:${g.port}/v1`, key: "test-key" });
     await g.manager.action({ type: "selection", agent: "opencode", connection, selected: ["m1"] }, g.api);
-    const alias = "ppm-opencode-relay";
+    const alias = "pm-opencode-relay";
     const env = () => (g.providers[alias] as { env: Record<string, string> }).env;
     const firstGen = env().PPM_GENERATION;
     const firstFp = env().PPM_FINGERPRINT;
@@ -589,8 +589,8 @@ test("provider ids follow connection names; profiles follow renames and switches
     const config = {
       providers: g.providers,
       agentProfiles: [
-        { id: "p1", provider: "ppm-pi-relay", model: "m1" },
-        { id: "p2", provider: "ppm-omp-backup", model: "m1" },
+        { id: "p1", provider: "pm-pi-relay", model: "m1" },
+        { id: "p2", provider: "pm-omp-backup", model: "m1" },
         { id: "own", provider: "claude", model: "x" },
       ] as Profile[],
     };
@@ -615,19 +615,19 @@ test("provider ids follow connection names; profiles follow renames and switches
 
     // An empty binding that was never deployed creates no provider.
     await act({ type: "selection", agent: "pi", connection: first, selected: [] });
-    assert.equal(entry("ppm-pi-relay"), undefined);
+    assert.equal(entry("pm-pi-relay"), undefined);
     await act({ type: "selection", agent: "pi", connection: first, selected: ["m1", "m2"] });
-    assert.equal(entry("ppm-pi-relay")?.enabled, true);
-    const generation = entry("ppm-pi-relay")!.env.PPM_GENERATION;
+    assert.equal(entry("pm-pi-relay")?.enabled, true);
+    const generation = entry("pm-pi-relay")!.env.PPM_GENERATION;
     // Clearing the selection keeps the provider (and its config), switched off.
     const cleared = await act({ type: "selection", agent: "pi", connection: first, selected: [] });
     assert.match(cleared.message, /provider 已停用但保留 id/);
-    assert.equal(entry("ppm-pi-relay")?.enabled, false);
-    assert.equal(entry("ppm-pi-relay")!.env.PPM_GENERATION, generation);
+    assert.equal(entry("pm-pi-relay")?.enabled, false);
+    assert.equal(entry("pm-pi-relay")!.env.PPM_GENERATION, generation);
     await act({ type: "fallback", connection: first, output: 512 });
-    assert.equal(entry("ppm-pi-relay")?.enabled, false);
+    assert.equal(entry("pm-pi-relay")?.enabled, false);
     await act({ type: "selection", agent: "pi", connection: first, selected: ["m1", "m2"] });
-    assert.equal(entry("ppm-pi-relay")?.enabled, true);
+    assert.equal(entry("pm-pi-relay")?.enabled, true);
 
     // Names whose ids would clash are refused.
     await assert.rejects(g.save("chat", { name: "relay!", url: `http://localhost:${g.port}/v1` }), /Provider ID 相同/);
@@ -640,48 +640,48 @@ test("provider ids follow connection names; profiles follow renames and switches
     );
     assert.match(renamed.message, /1 个 Agent Profile 已改用新的 Provider ID/);
     assert.equal(patches.length, count + 1);
-    assert.equal(entry("ppm-pi-relay"), undefined);
-    assert.equal(entry("ppm-pi-relay-main")?.enabled, true);
-    assert.equal(profile("p1"), "ppm-pi-relay-main");
+    assert.equal(entry("pm-pi-relay"), undefined);
+    assert.equal(entry("pm-pi-relay-main")?.enabled, true);
+    assert.equal(profile("p1"), "pm-pi-relay-main");
 
     // A switched-off provider is carried over to its new id, still off.
     rows = [{ id: "m1" }];
     const second = await g.save("chat", { name: "Backup", url: `http://localhost:${g.port}/v1` });
     await act({ type: "selection", agent: "omp", connection: second, selected: ["m1"] });
     await act({ type: "selection", agent: "omp", connection: second, selected: [] });
-    assert.equal(entry("ppm-omp-backup")?.enabled, false);
+    assert.equal(entry("pm-omp-backup")?.enabled, false);
     await g.manager.action(
       { type: "saveConnection", id: second, name: "Backup2", url: `http://localhost:${g.port}/v1`, protocol: "chat", catalogProvider: "" },
       api,
     );
-    assert.equal(entry("ppm-omp-backup"), undefined);
-    assert.equal(entry("ppm-omp-backup2")?.enabled, false);
-    assert.equal(profile("p2"), "ppm-omp-backup2");
+    assert.equal(entry("pm-omp-backup"), undefined);
+    assert.equal(entry("pm-omp-backup2")?.enabled, false);
+    assert.equal(profile("p2"), "pm-omp-backup2");
 
     // Switching pi to the second connection: new id, profile follows, missing models dropped.
     count = patches.length;
     const moved = await act({ type: "moveBinding", agent: "pi", connection: first, to: second });
     assert.equal(moved.level, "warning");
-    assert.match(moved.message, /ppm-pi-backup2/);
+    assert.match(moved.message, /pm-pi-backup2/);
     assert.match(moved.message, /m2/);
     assert.match(moved.message, /1 个 Agent Profile/);
     assert.equal(patches.length, count + 1);
     const pi = (await g.manager.snapshot(api)).bindings.find((b) => b.agent === "pi")!;
     assert.deepEqual([pi.connection, pi.selected], [second, ["m1"]]);
-    assert.equal(entry("ppm-pi-relay-main"), undefined);
-    assert.equal(entry("ppm-pi-backup2")?.enabled, true);
-    assert.equal(profile("p1"), "ppm-pi-backup2");
+    assert.equal(entry("pm-pi-relay-main"), undefined);
+    assert.equal(entry("pm-pi-backup2")?.enabled, true);
+    assert.equal(profile("p1"), "pm-pi-backup2");
     assert.equal(profile("own"), "claude");
 
     // Switching to a connection the agent already uses is refused.
     await act({ type: "selection", agent: "omp", connection: first, selected: ["m1"] });
     await assert.rejects(act({ type: "moveBinding", agent: "omp", connection: second, to: first }), /已在 Relay Main 上有配置/);
     await act({ type: "removeBinding", agent: "omp", connection: first });
-    assert.equal(entry("ppm-omp-relay-main"), undefined);
+    assert.equal(entry("pm-omp-relay-main"), undefined);
 
     // Removing a binding removes its provider; deleting a connection removes the rest.
     await act({ type: "removeBinding", agent: "pi", connection: second });
-    assert.equal(entry("ppm-pi-backup2"), undefined);
+    assert.equal(entry("pm-pi-backup2"), undefined);
     await act({ type: "deleteConnection", connection: second });
     assert.deepEqual(Object.keys(g.providers), []);
     assert.ok(patches.every((patch) => !patch.agentProfiles || (patch.agentProfiles as Profile[]).length === 3));
@@ -691,7 +691,7 @@ test("provider ids follow connection names; profiles follow renames and switches
 });
 
 test("the version-3 migration retires old ids and moves agent profiles in the same patch", async () => {
-  const root = await mkdtemp(join(tmpdir(), "ppm-migrate-ids-"));
+  const root = await mkdtemp(join(tmpdir(), "pm-migrate-ids-"));
   const id = "4384897c-81ae-4d53-8fd0-aa2f1321fd74";
   const other = "08e22a92-7348-4869-9358-0c31832d2ba0";
   try {
@@ -736,9 +736,9 @@ test("the version-3 migration retires old ids and moves agent profiles in the sa
     const manager = new Manager(root);
     await manager.action({ type: "refreshStale" }, api);
     assert.equal(patches.length, 1, "providers and profiles change in one patch");
-    assert.deepEqual(Object.keys(config.providers).sort(), ["ppm-pi-tokenapi-guomo", "someone-else"]);
+    assert.deepEqual(Object.keys(config.providers).sort(), ["pm-pi-tokenapi-guomo", "someone-else"]);
     assert.deepEqual(config.agentProfiles, [
-      { id: "quick-fix", name: "Quick Fix", provider: "ppm-pi-tokenapi-guomo", model: "ppm/m1", featureValues: { thinking: "high" } },
+      { id: "quick-fix", name: "Quick Fix", provider: "pm-pi-tokenapi-guomo", model: "ppm/m1", featureValues: { thinking: "high" } },
       { id: "own", name: "Own", provider: "someone-else", model: "x" },
       { id: "stale", name: "Stale", provider: `ppm-pi-${other}`, model: "m" },
     ]);
@@ -748,6 +748,56 @@ test("the version-3 migration retires old ids and moves agent profiles in the sa
     // Later actions leave profiles alone.
     await manager.action({ type: "fallback", connection: id, output: 512 }, api);
     assert.ok(patches.slice(1).every((patch) => !("agentProfiles" in patch)));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("providers from before the pm- prefix move to pm- ids with their profiles", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ppm-prefix-"));
+  const id = "257872e9-baa5-482b-aac7-76fb66473b58";
+  try {
+    await writeFile(
+      join(root, "state.json"),
+      JSON.stringify({
+        version: 3,
+        owner: "owner",
+        connections: [
+          { id, name: "TokenAPI-claude", url: "http://127.0.0.1:9/v1", protocol: "chat", catalogProvider: "", hasKey: true, key: "k",
+            lastRefresh: Date.now(), error: null, models: [{ id: "m1", label: "m1", listed: true }] },
+        ],
+        bindings: [
+          { agent: "pi", connection: id, selected: ["m1"] },
+          { agent: "omp", connection: id, selected: [] },
+        ],
+      }),
+      { mode: 0o600 },
+    );
+    const config = {
+      providers: {
+        "ppm-pi-tokenapi-claude": { enabled: true, env: { PPM_OWNER: "owner", PPM_GENERATION: join(root, "a") } },
+        "ppm-omp-tokenapi-claude": { enabled: false, env: { PPM_OWNER: "owner", PPM_GENERATION: join(root, "b") } },
+      } as Record<string, unknown>,
+      agentProfiles: [
+        { id: "a", provider: "ppm-pi-tokenapi-claude", model: "ppm/m1" },
+        { id: "b", provider: "ppm-omp-tokenapi-claude", model: "m1" },
+      ],
+    };
+    const api = {
+      config: {
+        get: async () => ({ config: structuredClone(config) }),
+        patch: async (patch: { providers: Record<string, unknown>; removeProviders: string[]; agentProfiles?: typeof config.agentProfiles }) => {
+          Object.assign(config.providers, patch.providers);
+          for (const key of patch.removeProviders) delete config.providers[key];
+          if (patch.agentProfiles) config.agentProfiles = patch.agentProfiles;
+        },
+      },
+    } as unknown as PaseoApi;
+    const result = await new Manager(root).action({ type: "refreshStale" }, api);
+    assert.match(result.message, /2 个 Agent Profile/);
+    assert.deepEqual(Object.keys(config.providers).sort(), ["pm-omp-tokenapi-claude", "pm-pi-tokenapi-claude"]);
+    assert.equal((config.providers["pm-omp-tokenapi-claude"] as { enabled: boolean }).enabled, false, "a switched-off provider stays off");
+    assert.deepEqual(config.agentProfiles.map((profile) => profile.provider), ["pm-pi-tokenapi-claude", "pm-omp-tokenapi-claude"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

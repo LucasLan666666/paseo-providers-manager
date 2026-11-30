@@ -334,7 +334,7 @@ test("OpenCode session-open selects the gateway configuration for each connectio
         join(root, id),
       );
       profile.env.PPM_OWNER = "fixture";
-      profiles["ppm-opencode-" + id] = profile;
+      profiles["pm-opencode-" + id] = profile;
     }
 
     const { default: contribute } = await import("../index.server");
@@ -357,7 +357,7 @@ test("OpenCode session-open selects the gateway configuration for each connectio
     };
     for (const reason of ["create", "resume", "refresh", "import"] as const) {
       for (const id of ["a", "b"]) {
-        const request = { ...session, provider: "ppm-opencode-" + id, reason };
+        const request = { ...session, provider: "pm-opencode-" + id, reason };
         const result = await open({ request }, context);
         assert.equal(result?.env.EXISTING, "preserved");
         const config = JSON.parse(result!.env.OPENCODE_CONFIG_CONTENT);

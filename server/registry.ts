@@ -11,6 +11,7 @@ import { fxProvider } from "./fx";
 import { agents } from "./agents";
 import { findConnection, providerIdOf, resolvedModels, type State } from "./state";
 import { L } from "./i18n";
+import { legacyProviderId } from "../shared/providerId";
 
 /** Unreferenced generation directories are kept briefly for running sessions. */
 const GENERATION_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -173,6 +174,11 @@ export async function preparePatch(
     if (!before || !current.connections.some((c) => c.id === binding.connection)) continue;
     const [from, to] = [providerIdOf(current, binding), providerIdOf(next, binding)];
     if (from !== to) renamed[from] = to;
+  }
+  // Ids generated before the "pm-" prefix (ppm-<agent>-<slug>) move the same way.
+  for (const id of wanted.keys()) {
+    const legacy = legacyProviderId(id);
+    if (!Object.hasOwn(renamed, legacy) && config.providers[legacy]) renamed[legacy] = id;
   }
   // A switched-off provider keeps its last config under the new id, so its
   // profiles still find it.

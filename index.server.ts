@@ -69,7 +69,8 @@ export default function contribute(server: PluginServerContext) {
   );
   const jobs = new Jobs();
   server.addHook("agent.open.before", async ({ request }, { paseo }) => {
-    if (!request.provider.startsWith("ppm-opencode-")) return;
+    // pm-opencode-* (and ppm-opencode-* from before the prefix change).
+    if (!/^p?pm-opencode-/.test(request.provider)) return;
     const { config } = await paseo.config.get();
     const profile = config.providers[request.provider];
     const env = profile?.env as Record<string, string> | undefined;
