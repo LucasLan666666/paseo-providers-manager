@@ -141,7 +141,7 @@ paseo plugin ls
 1. **Open Providers Manager** from the Paseo sidebar (**Providers Manager**) or via the Command Center (`Providers Manager`).
 2. **Add a gateway connection** under an agent (or in the **Connections** tab): enter a name, protocol, base URL, and API key. Saving automatically fetches the gateway's model list and matches limits via `models.dev`.
 3. **Choose models** for the agent: pick the chat models you want in Paseo's new-session picker, set a default model, adopt or adjust any **to confirm** limits, and optionally click **Send test requests** to verify end-to-end inference.
-4. **Start a session**: open Paseo's new-session picker — your new provider (named `<Agent> · <Connection>`) is ready to use. The provider ID shown on the connection card is fixed, so it is safe to use in agent profiles; to change gateways, use "Switch connection" and the ID stays.
+4. **Start a session**: open Paseo's new-session picker — your new provider (named `<Agent> · <Connection>`) is ready to use. Its ID, `ppm-<agent>-<connection name>`, is shown on the connection card; renaming the connection or using "Switch connection" changes it, and agent profiles that use it move to the new ID automatically.
 
 ## Configuration & Behavior
 

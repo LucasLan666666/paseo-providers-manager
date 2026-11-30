@@ -29,14 +29,14 @@ OpenAI 兼容网关的地址按填写的原样使用，插件不会自动补 `/v
 
 ## Provider ID
 
-每个启用的 Agent + 连接组合在 Paseo 中对应一个 provider，ID 形如 `ppm-claude-tokenapi-claude`，显示在连接卡片上，可以复制到 Agent Profile 中使用。ID 在创建时由连接名生成，中文转为拼音（`TokenAPI-国模` → `tokenapi-guomo`），之后不再改变：
+每个启用的 Agent + 连接组合在 Paseo 中对应一个 provider，ID 为 `ppm-<Agent>-<连接名>`，例如 `ppm-claude-tokenapi-claude`。连接名会转成小写 ASCII，中文转为拼音（`TokenAPI-国模` → `tokenapi-guomo`），所以连接名不能和其他连接重复。ID 显示在连接卡片上，可以复制。
 
-- 连接改名、修改地址或密钥，ID 不变。
-- 用卡片上的「切换连接」把 Agent 换到另一个网关，ID 不变，引用它的 Profile 直接改用新网关。
+- 连接改名或用卡片上的「切换连接」换网关时，ID 随新名称改变。引用旧 ID 的 Agent Profile 会在同一次配置写入中自动改用新 ID。
 - 取消全部模型时 provider 只是停用，ID 保留，重新选择模型即可恢复。
-- 只有「从此 Agent 移除」或删除连接才会删除 provider。
+- 「从此 Agent 移除」或删除连接会删除 provider。
+- 插件只改写 Agent Profile，不会改写会话记录、定时任务，以及你写在脚本或提示词里的 ID。ID 变化后，旧会话恢复时会提示 provider 不可用。
 
-从旧版本升级时，原来以连接 UUID 结尾的 ID 全部按此规则换成新 ID；引用旧 ID 的 Agent Profile 在同一次配置写入中改用新 ID。已有会话的记录里仍是旧 ID，恢复这些会话可能失败。
+从旧版本升级时，原来以连接 UUID 结尾的 ID 全部换成新 ID，Agent Profile 同样自动改写。
 
 ## 测试
 

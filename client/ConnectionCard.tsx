@@ -129,15 +129,15 @@ export function BoundConnectionCard({
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             <Text style={t.tiny}>Provider ID</Text>
             <Text style={[t.mono, { flexShrink: 1 }]} numberOfLines={1} testID={`ppm-provider-id-${connection.id}`}>
-              {providerIdFor(binding)}
+              {providerIdFor(binding.agent, connection.slug)}
             </Text>
-            <CopyButton text={providerIdFor(binding)} label={tr("复制 ID", "Copy ID")} />
+            <CopyButton text={providerIdFor(binding.agent, connection.slug)} label={tr("复制 ID", "Copy ID")} />
           </View>
         </View>
         <View style={{ flexDirection: "row", gap: 1 }}>
           <IconBtn
             icon="ArrowLeftRight"
-            label={tr("切换到其他连接（Provider ID 不变）", "Switch to another connection (provider ID stays)")}
+            label={tr("切换到其他连接（引用它的 Profile 会跟随）", "Switch to another connection (profiles that use it follow)")}
             onPress={onMove}
             disabled={Boolean(busy)}
             testID={`ppm-move-binding-${connection.id}`}

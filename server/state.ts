@@ -11,11 +11,12 @@ import {
   orderedSelection,
   resolveModel,
 } from "../shared/limits";
-import { newHandle } from "./handle";
+import { connectionSlug } from "./slug";
 import { providerIdFor } from "../shared/providerId";
 import { L } from "./i18n";
 
-export interface SavedConnection extends Connection {
+/** The slug is derived from the name, never stored. */
+export interface SavedConnection extends Omit<Connection, "slug"> {
   key: string;
   /** The last refresh error in both languages, when known; `error` is then derived per reader. */
   errorTexts?: { zh: string; en: string };
@@ -26,18 +27,20 @@ export interface State {
   connections: SavedConnection[];
   bindings: Binding[];
   /**
-   * Provider ids replaced by the version-3 migration (old → new). The next
-   * config patch points Paseo agent profiles at the new ids, then drops this.
+   * Provider ids an action replaced that the config diff cannot infer (old →
+   * new): the version-3 migration and moving a binding to another connection.
+   * The next config patch points Paseo agent profiles at the new ids, then
+   * drops this. Renaming a connection is detected from the diff instead.
    */
   renamed?: Record<string, string>;
 }
 
-/** The version-2 layout: bindings without a handle; the provider id used the connection id. */
+/** The version-2 layout: the provider id used the connection id (ppm-<agent>-<connection id>). */
 interface StateV2 {
   version: 2;
   owner: string;
   connections: SavedConnection[];
-  bindings: Array<Omit<Binding, "handle">>;
+  bindings: Binding[];
 }
 
 /** The version-1 layout: limits per binding plus per-agent defaults. */
@@ -46,7 +49,7 @@ interface StateV1 {
   owner: string;
   connections: SavedConnection[];
   bindings: Array<
-    Omit<Binding, "handle"> & {
+    Binding & {
       overrides?: Record<string, { context?: { value: number; ack?: number }; output?: { value: number; ack?: number } }>;
     }
   >;
@@ -58,31 +61,37 @@ export function initialState(): State {
 }
 
 /**
- * Version 3 gives every binding a fixed handle for its provider id, derived
- * from the connection name. The old ids (ppm-<agent>-<connection id>) are
- * retired: `renamed` maps them to the new ones so the next config patch can
- * move the Paseo agent profiles that reference them.
+ * Version 3 derives provider ids from connection names (ppm-<agent>-<slug>)
+ * instead of connection ids. The old ids are retired: `renamed` maps them to
+ * the new ones so the next config patch moves the Paseo agent profiles that
+ * use them. Names whose slugs clash get a number appended.
  */
 export function migrateState(raw: StateV1 | StateV2 | State): State {
   if (raw.version === 3) return raw;
   const v2 = raw.version === 1 ? migrateV1(raw) : raw;
   if (v2.version !== 2) throw new Error(L("此管理器数据版本无法读取。", "This version of the manager data cannot be read."));
-  const names = new Map(v2.connections.map((connection) => [connection.id, connection.name]));
-  const bindings: Binding[] = [];
+  const connections: SavedConnection[] = [];
+  for (const connection of v2.connections) {
+    let name = connection.name;
+    for (let index = 2; connections.some((other) => connectionSlug(other.name) === connectionSlug(name)); index += 1)
+      name = `${connection.name} ${index}`;
+    connections.push({ ...connection, name });
+  }
+  const state: State = { version: 3, owner: v2.owner, connections, bindings: v2.bindings };
   const renamed: Record<string, string> = {};
   for (const binding of v2.bindings) {
-    const handle = newHandle(names.get(binding.connection) ?? "", binding.agent, bindings);
-    const migrated = { ...binding, handle };
-    bindings.push(migrated);
-    renamed[`ppm-${binding.agent}-${binding.connection}`] = providerIdFor(migrated);
+    if (!connections.some((connection) => connection.id === binding.connection)) continue;
+    renamed[`ppm-${binding.agent}-${binding.connection}`] = providerIdOf(state, binding);
   }
-  return {
-    version: 3,
-    owner: v2.owner,
-    connections: v2.connections,
-    bindings,
-    ...(bindings.length ? { renamed } : {}),
-  };
+  if (Object.keys(renamed).length) state.renamed = renamed;
+  return state;
+}
+
+/** The Paseo provider id of a binding, from its connection's current name. */
+export function providerIdOf(state: Pick<State, "connections">, binding: Pick<Binding, "agent" | "connection">) {
+  const connection = state.connections.find((item) => item.id === binding.connection);
+  if (!connection) throw new Error(L("找不到连接，请刷新管理页。", "Connection not found. Refresh the page."));
+  return providerIdFor(binding.agent, connectionSlug(connection.name));
 }
 
 /**
@@ -98,7 +107,7 @@ function migrateV1(raw: StateV1): StateV2 {
   // are regenerated (without it they would start on the 128K / 16K fallback).
   const connections = raw.connections.map((connection) => ({ ...connection, lastRefresh: null }));
   const byId = new Map(connections.map((connection) => [connection.id, connection]));
-  const bindings: StateV2["bindings"] = [];
+  const bindings: Binding[] = [];
   for (const { overrides, ...binding } of raw.bindings) {
     bindings.push(binding);
     const connection = byId.get(binding.connection);
@@ -138,8 +147,7 @@ export function getBinding(state: State, agent: AgentId, connection: string) {
     (item) => item.agent === agent && item.connection === connection,
   );
   if (!binding) {
-    const { name } = findConnection(state, connection);
-    binding = { agent, connection, handle: newHandle(name, agent, state.bindings), selected: [] };
+    binding = { agent, connection, selected: [] };
     state.bindings.push(binding);
   }
   return binding;
@@ -236,6 +244,7 @@ export function snapshotOf(state: State, agents: Snapshot["agents"]): Snapshot {
     // A stored error is shown in the reader's language when both texts exist.
     connections: state.connections.map(({ key: _key, errorTexts, ...publicFields }) => ({
       ...publicFields,
+      slug: connectionSlug(publicFields.name),
       error: errorTexts ? L(errorTexts.zh, errorTexts.en) : publicFields.error,
     })),
   };

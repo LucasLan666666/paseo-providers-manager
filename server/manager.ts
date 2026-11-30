@@ -7,12 +7,14 @@ import { agents, localizedAgents } from "./agents";
 import { CatalogError, discover, fetchCatalog } from "./catalog";
 import { enrichModels } from "./match";
 import { probeModels } from "./probe";
-import { preparePatch, pruneGenerations } from "./registry";
+import { movedProfiles, preparePatch, pruneGenerations } from "./registry";
+import { connectionSlug } from "./slug";
 import { antigravityPickerId } from "./adapter-common";
 import {
   findConnection,
   getBinding,
   mergeCatalog,
+  providerIdOf,
   snapshotOf,
   type SavedConnection,
   type State,
@@ -21,6 +23,12 @@ import { Storage } from "./storage";
 import { count, L } from "./i18n";
 
 const DAY = 24 * 60 * 60 * 1000;
+
+function profilesNote(moved: number) {
+  return moved
+    ? L(`\n${moved} 个 Agent Profile 已改用新的 Provider ID。`, `\n${count(moved, "agent profile now uses", "agent profiles now use")} the new provider ID.`)
+    : "";
+}
 
 function kindLabel(kind: string | undefined): string {
   switch (kind) {
@@ -253,6 +261,16 @@ export class Manager {
             );
           const name = action.name.trim();
           if (!name) throw new Error(L("请输入连接名称。", "Enter a connection name."));
+          // Provider ids are ppm-<agent>-<slug of the name>, so slugs must differ.
+          const slug = connectionSlug(name);
+          const clash = next.connections.find((c) => c.id !== action.id && connectionSlug(c.name) === slug);
+          if (clash)
+            throw new Error(
+              L(
+                `连接名「${name}」与「${clash.name}」生成的 Provider ID 相同（${slug}），请换一个名称。`,
+                `The name "${name}" gives the same provider ID as "${clash.name}" (${slug}). Choose another name.`,
+              ),
+            );
           const conn: SavedConnection = action.id
             ? findConnection(next, action.id)
             : {
@@ -358,7 +376,7 @@ export class Manager {
             await this.storage.commit(next, patch, paseo);
             this.committed = next;
             await pruneGenerations(this.storage.root, paseo).catch(() => {});
-            return { message: L("已更新过期配置", "Updated outdated provider configs") };
+            return { message: L("已更新过期配置", "Updated outdated provider configs") + profilesNote(movedProfiles(patch)) };
           }
           await Promise.all(stale.map((c) => refresh(c)));
           const failed = stale.filter((c) => c.error).length;
@@ -427,14 +445,18 @@ export class Manager {
                 `${descriptor.label} is already configured on ${to.name}. Remove that one before switching.`,
               ),
             );
-          // The handle stays, so the Paseo provider id does too. Models the new
-          // connection does not offer are dropped from the selection.
+          // The provider id follows the connection name; record the move so
+          // profiles that use the old id follow it. Models the new connection
+          // does not offer are dropped from the selection.
+          const before = providerIdOf(next, binding);
           const known = new Set(to.models.map((model) => model.id));
           const dropped = binding.selected.filter((id) => !known.has(id));
           binding.connection = to.id;
           binding.selected = binding.selected.filter((id) => known.has(id));
           if (binding.default && !known.has(binding.default)) delete binding.default;
-          message = L(`已切换到 ${to.name}，provider id 不变。`, `Switched to ${to.name}; the provider id is unchanged.`);
+          const after = providerIdOf(next, binding);
+          next.renamed = { ...next.renamed, [before]: after };
+          message = L(`已切换到 ${to.name}，Provider ID 改为 ${after}。`, `Switched to ${to.name}; the provider ID is now ${after}.`);
           if (dropped.length) {
             message += L(
               `\n${dropped.length} 个模型在新连接上不存在，已取消选择：${dropped.slice(0, 5).join("、")}${dropped.length > 5 ? " 等" : ""}`,
@@ -509,6 +531,7 @@ export class Manager {
       await this.storage.commit(next, patch, paseo);
       this.committed = next;
       await pruneGenerations(this.storage.root, paseo).catch(() => {});
+      message += profilesNote(movedProfiles(patch));
       if (
         action.type === "refresh" &&
         findConnection(next, action.connection).error

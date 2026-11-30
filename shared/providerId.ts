@@ -1,12 +1,12 @@
-import type { Binding } from "./contracts";
+import type { AgentId } from "./contracts";
 
 /**
- * The Paseo provider id of a binding. Profiles and sessions outside this plugin
- * reference it, so it depends only on the binding's fixed handle: switching the
- * binding to another connection or renaming the connection keeps it.
+ * The Paseo provider id of an agent on a connection, derived from the
+ * connection's current name (its slug). Renaming the connection or switching
+ * the agent to another one changes the id; the plugin then moves the Paseo
+ * agent profiles that use it in the same config write.
  */
-export const providerIdFor = (binding: Pick<Binding, "agent" | "handle">) =>
-  `ppm-${binding.agent}-${binding.handle}`;
+export const providerIdFor = (agent: AgentId, slug: string) => `ppm-${agent}-${slug}`;
 
-/** Handles are lowercase ASCII words joined by "-" (a connection UUID also fits). */
-export const HANDLE_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+/** Slugs are lowercase ASCII words joined by "-". */
+export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;

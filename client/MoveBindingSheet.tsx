@@ -7,8 +7,8 @@ import { protocolLabel } from "./format";
 import { Badge, Btn, EmptyState, Notice, Sheet, useLayout, useTokens, useTr } from "./ui";
 
 /**
- * Pick the connection an agent's provider should use instead. The provider ID
- * stays, so Paseo profiles that reference it keep working.
+ * Pick the connection an agent should use instead. The provider ID follows the
+ * new connection's name; Paseo profiles that use the old ID are moved with it.
  */
 export function MoveBindingSheet({
   snapshot,
@@ -31,7 +31,7 @@ export function MoveBindingSheet({
   const { tr } = useTr();
   const t = useTokens(theme, compact);
   const candidates = availableConnections(snapshot, agent.id);
-  const id = providerIdFor(binding);
+  const id = providerIdFor(agent.id, from.slug);
   return (
     <Sheet
       open
@@ -41,10 +41,10 @@ export function MoveBindingSheet({
       footer={<Btn label={tr("取消", "Cancel")} onPress={onClose} />}
       testID="ppm-move-binding-sheet"
     >
-      <Notice tone="accent" title={tr(`Provider ID 保持 ${id}`, `The provider ID stays ${id}`)}>
+      <Notice tone="accent" title={tr(`当前：${from.name}（${id}）`, `Current: ${from.name} (${id})`)}>
         {tr(
-          `当前连接：${from.name}。切换后引用此 ID 的 Paseo Profile 会直接使用新连接；新连接上没有的模型会取消选择。`,
-          `Current connection: ${from.name}. Paseo profiles that reference this ID use the new connection right away; models the new connection does not offer are deselected.`,
+          "切换后 Provider ID 随新连接的名称改变，引用旧 ID 的 Agent Profile 会在同一次保存中自动改用新 ID。已有会话仍记录旧 ID，恢复时会提示 provider 不可用。新连接上没有的模型会取消选择。",
+          "After the switch the provider ID follows the new connection's name, and agent profiles that use the old ID move to the new one in the same save. Existing sessions keep the old ID and report the provider as unavailable when resumed. Models the new connection does not offer are deselected.",
         )}
       </Notice>
       {candidates.length ? (
@@ -75,6 +75,9 @@ export function MoveBindingSheet({
                     <Badge label={protocolLabel(connection.protocol)} />
                     {!connection.hasKey ? <Badge tone="warning" label={tr("无密钥", "No key")} /> : null}
                   </View>
+                  <Text style={t.mono} numberOfLines={1}>
+                    {providerIdFor(agent.id, connection.slug)}
+                  </Text>
                   <Text style={[t.tiny, kept < binding.selected.length ? { color: theme.colors.statusWarning } : null]}>
                     {tr(
                       `保留 ${kept} / ${binding.selected.length} 个已选模型`,

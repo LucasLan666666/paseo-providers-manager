@@ -9,14 +9,15 @@ import { codexBundledCatalog } from "./codex-catalog";
 import { GATEWAY_KEY_ENV } from "./adapter-common";
 import { fxProvider } from "./fx";
 import { agents } from "./agents";
-import { findConnection, resolvedModels, type State } from "./state";
+import { findConnection, providerIdOf, resolvedModels, type State } from "./state";
 import { L } from "./i18n";
-import { providerIdFor } from "../shared/providerId";
 
 /** Unreferenced generation directories are kept briefly for running sessions. */
 const GENERATION_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const aliasFor = providerIdFor;
+/** How many Paseo agent profiles a prepared patch moves to a new provider id. */
+const profileMoves = new WeakMap<object, number>();
+export const movedProfiles = (patch: object | null) => (patch && profileMoves.get(patch)) ?? 0;
 
 const hashOf = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -59,7 +60,8 @@ function plan(state: State, options: { lenient?: boolean; codexSalt?: string } =
   const aliases = new Map<string, Planned>();
   for (const binding of state.bindings) {
     if (!binding.selected.length) {
-      aliases.set(aliasFor(binding), { binding, fingerprint: "disabled", enabled: false });
+      if (state.connections.some((connection) => connection.id === binding.connection))
+        aliases.set(providerIdOf(state, binding), { binding, fingerprint: "disabled", enabled: false });
       continue;
     }
     try {
@@ -78,7 +80,7 @@ function plan(state: State, options: { lenient?: boolean; codexSalt?: string } =
       const salt = binding.agent === "codex" && options.codexSalt ? [options.codexSalt] : [];
       const version = GENERATOR_VERSIONS[binding.agent];
       if (version) salt.push(`generator-${version}`);
-      aliases.set(aliasFor(binding), {
+      aliases.set(providerIdOf(state, binding), {
         binding,
         fingerprint: hashOf([conn.name, conn.url, conn.protocol, conn.key, models, ...salt]),
         enabled: true,
@@ -87,8 +89,11 @@ function plan(state: State, options: { lenient?: boolean; codexSalt?: string } =
       // The committed state is only planned to know what is deployed. If it no
       // longer validates (an older rule set), it must not block the action that
       // repairs it: the alias is treated as existing but out of date.
-      if (!options.lenient) throw error;
-      aliases.set(aliasFor(binding), { binding, fingerprint: "invalid", enabled: true });
+      if (!options.lenient || !state.connections.some((connection) => connection.id === binding.connection)) {
+        if (!options.lenient) throw error;
+        continue;
+      }
+      aliases.set(providerIdOf(state, binding), { binding, fingerprint: "invalid", enabled: true });
     }
   }
   return aliases;
@@ -159,24 +164,51 @@ export async function preparePatch(
     const deployed = env?.PPM_FINGERPRINT || previous.get(id)?.fingerprint;
     return deployed !== value.fingerprint;
   });
-  // After the version-3 migration, agent profiles that use a retired id move
-  // to its replacement in the same patch that creates it, so no profile ever
-  // points at a missing provider. Only `provider` changes.
-  let agentProfiles: ProviderPatch["agentProfiles"];
-  if (next.renamed) {
-    const renamed = next.renamed;
-    const target = (provider: string) => {
-      const id = renamed[provider];
-      return id && wanted.has(id) ? id : undefined;
-    };
-    if (config.agentProfiles?.some((profile) => target(profile.provider)))
-      agentProfiles = config.agentProfiles.map((profile) => {
+  // Provider ids replaced in this action (old → new): renamed connections
+  // from the diff, plus moves and the version-3 migration recorded by the action.
+  const renamed: Record<string, string> = { ...next.renamed };
+  delete next.renamed;
+  for (const binding of next.bindings) {
+    const before = current.bindings.some((b) => b.agent === binding.agent && b.connection === binding.connection);
+    if (!before || !current.connections.some((c) => c.id === binding.connection)) continue;
+    const [from, to] = [providerIdOf(current, binding), providerIdOf(next, binding)];
+    if (from !== to) renamed[from] = to;
+  }
+  // A switched-off provider keeps its last config under the new id, so its
+  // profiles still find it.
+  const carried = new Map<string, string>();
+  for (const [from, to] of Object.entries(renamed)) {
+    const plan = wanted.get(to);
+    const source = config.providers[from];
+    const env = source?.env as Record<string, string> | undefined;
+    if (plan && !plan.enabled && !config.providers[to] && env?.PPM_OWNER === next.owner) carried.set(to, from);
+  }
+  // References to a replaced id move to its replacement in the same patch that
+  // creates it, so nothing points at a missing provider. Only `provider` changes.
+  const exists = (id: string) => wanted.get(id)?.enabled || Boolean(config.providers[id]) || carried.has(id);
+  const target = (provider: string) => {
+    const id = Object.hasOwn(renamed, provider) ? renamed[provider] : undefined;
+    return id && wanted.has(id) && exists(id) ? id : undefined;
+  };
+  const moved = (config.agentProfiles ?? []).filter((profile) => target(profile.provider)).length;
+  const agentProfiles: ProviderPatch["agentProfiles"] = moved
+    ? config.agentProfiles!.map((profile) => {
         const id = target(profile.provider);
         return id ? { ...profile, provider: id } : profile;
-      });
-    delete next.renamed;
-  }
-  if (!removeProviders.size && !changed.length && !disable.length && !agentProfiles) return null;
+      })
+    : undefined;
+  const generation = config.metadataGeneration;
+  const metadataGeneration: ProviderPatch["metadataGeneration"] = generation?.providers?.some((entry) => target(entry.provider))
+    ? {
+        ...generation,
+        providers: generation.providers.map((entry) => {
+          const id = target(entry.provider);
+          return id ? { ...entry, provider: id } : entry;
+        }),
+      }
+    : undefined;
+  if (!removeProviders.size && !changed.length && !disable.length && !carried.size && !agentProfiles && !metadataGeneration)
+    return null;
   for (const alias of [
     ...removeProviders,
     ...changed.map(([id]) => id),
@@ -193,6 +225,7 @@ export async function preparePatch(
   // The whole entry is written back: Paseo deep-merges it, and a full entry
   // stays correct even where a patch would replace it.
   for (const id of disable) providers[id] = { ...config.providers[id], enabled: false };
+  for (const [id, from] of carried) providers[id] = { ...config.providers[from], enabled: false };
   const dirs: string[] = [];
   try {
     for (const [id, { binding }] of changed) {
@@ -231,11 +264,14 @@ export async function preparePatch(
     );
     throw error;
   }
-  return {
+  const patch = {
     providers,
     removeProviders: [...removeProviders],
     ...(agentProfiles ? { agentProfiles } : {}),
+    ...(metadataGeneration ? { metadataGeneration } : {}),
   };
+  profileMoves.set(patch, moved);
+  return patch;
 }
 
 /**

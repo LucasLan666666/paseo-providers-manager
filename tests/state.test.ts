@@ -15,8 +15,9 @@ import {
   type SavedConnection,
 } from "../server/state";
 import { FALLBACK_LIMITS, naturalCompare, orderedSelection, resolveModel } from "../shared/limits";
-import { HANDLE_PATTERN, providerIdFor } from "../shared/providerId";
-import { newHandle } from "../server/handle";
+import { SLUG_PATTERN } from "../shared/providerId";
+import { connectionSlug } from "../server/slug";
+import { providerIdOf } from "../server/state";
 import { randomUUID } from "node:crypto";
 
 function fixture() {
@@ -151,10 +152,10 @@ test("version-1 state migrates: manual values move to the connection, agent defa
   });
   assert.equal(migrated.version, 3);
   assert.ok(!("defaults" in migrated));
-  // Bindings get handles from the connection name; the old ids are mapped for the profile move.
+  // The old ids are mapped to the name-based ones for the profile move.
   assert.deepEqual(migrated.bindings, [
-    { agent: "pi", connection: id, handle: "c", selected: ["m"] },
-    { agent: "omp", connection: id, handle: "c", selected: [] },
+    { agent: "pi", connection: id, selected: ["m"] },
+    { agent: "omp", connection: id, selected: [] },
   ]);
   assert.deepEqual(migrated.renamed, { [`ppm-pi-${id}`]: "ppm-pi-c", [`ppm-omp-${id}`]: "ppm-omp-c" });
   assert.deepEqual(migrated.connections[0].settings, { m: { context: { value: 100 }, output: { value: 10 } } });
@@ -251,50 +252,41 @@ test("an interrupted daemon commit is finalized on the next read", async () => {
   }
 });
 
-test("version-2 state migrates: handles from connection names, old ids mapped to new ones", () => {
-  const [a, b] = [randomUUID(), randomUUID()];
+test("version-2 state migrates: ids from connection names, old ids mapped, clashing names numbered", () => {
+  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
   const connection = (id: string, name: string) =>
     ({ id, name, url: "https://x.test/v1", protocol: "chat" as const, catalogProvider: "", hasKey: false, key: "", lastRefresh: null, error: null, models: [] });
   const migrated = migrateState({
     version: 2,
     owner: "owner",
-    connections: [connection(a, "TokenAPI-claude"), connection(b, "TokenAPI-国模")],
+    connections: [connection(a, "TokenAPI-claude"), connection(b, "TokenAPI-国模"), connection(c, "tokenapi claude")],
     bindings: [
       { agent: "claude", connection: b, selected: ["m"] },
       { agent: "claude", connection: a, selected: ["m"] },
       { agent: "pi", connection: b, selected: [] },
+      { agent: "pi", connection: c, selected: ["m"] },
     ],
   });
   assert.equal(migrated.version, 3);
-  assert.deepEqual(migrated.bindings.map(providerIdFor), [
-    "ppm-claude-tokenapi-guomo",
-    "ppm-claude-tokenapi-claude",
-    "ppm-pi-tokenapi-guomo",
-  ]);
+  assert.deepEqual(migrated.connections.map((conn) => conn.name), ["TokenAPI-claude", "TokenAPI-国模", "tokenapi claude 2"]);
   assert.deepEqual(migrated.renamed, {
     [`ppm-claude-${b}`]: "ppm-claude-tokenapi-guomo",
     [`ppm-claude-${a}`]: "ppm-claude-tokenapi-claude",
     [`ppm-pi-${b}`]: "ppm-pi-tokenapi-guomo",
+    [`ppm-pi-${c}`]: "ppm-pi-tokenapi-claude-2",
   });
-  for (const binding of migrated.bindings) assert.match(binding.handle, HANDLE_PATTERN);
+  assert.equal(providerIdOf(migrated, migrated.bindings[3]), "ppm-pi-tokenapi-claude-2");
 });
 
-test("new handles come from the connection name and are unique per agent", () => {
-  const taken = [
-    { agent: "claude" as const, handle: "tokenapi-claude" },
-    { agent: "pi" as const, handle: "tokenapi" },
-  ];
-  assert.equal(newHandle("TokenAPI-claude", "pi", taken), "tokenapi-claude");
-  assert.equal(newHandle("TokenAPI-claude", "claude", taken), "tokenapi-claude-2");
-  assert.equal(newHandle("TokenAPI", "pi", taken), "tokenapi-2");
-  // Chinese becomes pinyin, one word per run of characters.
-  assert.equal(newHandle("TokenAPI-国模", "pi", taken), "tokenapi-guomo");
-  assert.equal(newHandle("国模API网关", "pi", taken), "guomo-api-wangguan");
-  assert.equal(newHandle("绿色", "pi", taken), "lvse");
+test("connection slugs: lowercase ASCII words, Chinese as pinyin", () => {
+  assert.equal(connectionSlug("TokenAPI-claude"), "tokenapi-claude");
+  assert.equal(connectionSlug("TokenAPI-国模"), "tokenapi-guomo");
+  assert.equal(connectionSlug("国模API网关"), "guomo-api-wangguan");
+  assert.equal(connectionSlug("绿色"), "lvse");
   // Nothing usable (emoji, kana) falls back to "gateway".
-  assert.equal(newHandle("🚀ゲート", "pi", taken), "gateway");
-  assert.equal(newHandle("  My  Gateway!! ", "pi", taken), "my-gateway");
-  const long = newHandle("a".repeat(39) + "-" + "b".repeat(30), "pi", []);
+  assert.equal(connectionSlug("🚀ゲート"), "gateway");
+  assert.equal(connectionSlug("  My  Gateway!! "), "my-gateway");
+  const long = connectionSlug("a".repeat(39) + "-" + "b".repeat(30));
   assert.equal(long, "a".repeat(39));
-  for (const handle of ["tokenapi-claude-2", "gateway", "my-gateway", long]) assert.match(handle, HANDLE_PATTERN);
+  for (const slug of ["tokenapi-guomo", "gateway", "my-gateway", long]) assert.match(slug, SLUG_PATTERN);
 });

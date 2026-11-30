@@ -552,8 +552,8 @@ function Manager(props: PluginScreenProps) {
         description={
           unbindTarget && unbindBinding && descriptor
             ? tr(
-                `将从 ${descriptor.label} 移除 ${unbindTarget.name}，并删除 Paseo provider ${providerIdFor(unbindBinding)}；引用它的 Profile 会失效。连接本身和其他 Agent 不受影响。如果只想暂时不用，可以取消全部模型（Provider 停用但保留 ID），或切换到其他连接。`,
-                `${unbindTarget.name} is removed from ${descriptor.label} and the Paseo provider ${providerIdFor(unbindBinding)} is deleted; profiles that reference it stop working. The connection and other agents are not affected. To pause it instead, clear its models (the provider is switched off and keeps its ID), or switch to another connection.`,
+                `将从 ${descriptor.label} 移除 ${unbindTarget.name}，并删除 Paseo provider ${providerIdFor(descriptor.id, unbindTarget.slug)}；引用它的 Profile 会失效。连接本身和其他 Agent 不受影响。如果只想暂时不用，可以取消全部模型（Provider 停用但保留 ID），或切换到其他连接。`,
+                `${unbindTarget.name} is removed from ${descriptor.label} and the Paseo provider ${providerIdFor(descriptor.id, unbindTarget.slug)} is deleted; profiles that reference it stop working. The connection and other agents are not affected. To pause it instead, clear its models (the provider is switched off and keeps its ID), or switch to another connection.`,
               )
             : ""
         }
@@ -573,11 +573,11 @@ function Manager(props: PluginScreenProps) {
                 const using = snapshot ? agentsUsing(snapshot, deleteTarget.id).length : 0;
                 return tr(
                   `将永久删除 ${deleteTarget.name} 及其密钥。${
-                    using ? `这会同时从 ${using} 个 Agent 移除该连接和模型选择，并删除对应的 Paseo provider，引用它们的 Profile 会失效。若要保留 Provider ID，请先在 Agent 页面把它们切换到其他连接。` : "当前没有 Agent 使用它。"
+                    using ? `这会同时从 ${using} 个 Agent 移除该连接和模型选择，并删除对应的 Paseo provider，引用它们的 Profile 会失效。若要让这些 Profile 继续可用，请先在 Agent 页面把这些 Agent 切换到其他连接，Profile 会跟着改用新 ID。` : "当前没有 Agent 使用它。"
                   }此操作无法撤销。`,
                   `${deleteTarget.name} and its key will be deleted permanently. ${
                     using
-                      ? `It is also removed from ${using} ${using === 1 ? "agent" : "agents"}, with their model selection, and their Paseo providers are deleted; profiles that reference them stop working. To keep the provider IDs, switch those agents to another connection first.`
+                      ? `It is also removed from ${using} ${using === 1 ? "agent" : "agents"}, with their model selection, and their Paseo providers are deleted; profiles that reference them stop working. To keep those profiles working, switch the agents to another connection first; the profiles move to the new IDs.`
                       : "No agent uses it."
                   } This cannot be undone.`,
                 );

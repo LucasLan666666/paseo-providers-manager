@@ -233,6 +233,14 @@ export function ConnectionForm({
             }}
             placeholder={tr("例如 OpenRouter 主账号", "e.g. OpenRouter main account")}
             error={errors.name}
+            hint={
+              connection && name.trim() !== connection.name
+                ? tr(
+                    `Provider ID 由名称生成（当前 …-${connection.slug}），改名后随之改变，引用它的 Agent Profile 会自动改用新 ID。`,
+                    `Provider IDs come from the name (now …-${connection.slug}); renaming changes them and agent profiles that use them move to the new IDs.`,
+                  )
+                : tr("Provider ID 由名称生成，名称不能与其他连接重复。", "Provider IDs come from the name; it must differ from other connections.")
+            }
             editable={!saving}
             testID="ppm-connection-name"
             autoFocus={!editing}

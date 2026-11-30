@@ -141,7 +141,7 @@ paseo plugin ls
 1. **打开 Providers Manager**：从 Paseo 侧边栏点击 **Providers Manager**，或在命令中心搜索 `Providers Manager` / `提供商`。
 2. **添加网关连接**：在某个 Agent 页面或**连接库**标签页点击添加连接，填写名称、协议、网关地址与 API Key。保存后会自动读取网关模型列表并通过 `models.dev` 匹配上限。
 3. **选择模型与参数**：勾选希望显示在新建会话选择器中的对话模型，设置默认模型，按需采用或调整**待确认**上限；也可点击**发送测试请求**验证端到端连通性。
-4. **新建会话**：打开 Paseo 新建会话选择器，即可直接选用新生成的 Provider（命名格式为 `<Agent> · <连接名称>`）。连接卡片上显示的 Provider ID 固定不变，可放心写入 Agent Profile；需要换网关时用「切换连接」，ID 保持不变。
+4. **新建会话**：打开 Paseo 新建会话选择器，即可直接选用新生成的 Provider（命名格式为 `<Agent> · <连接名称>`）。Provider ID 为 `ppm-<Agent>-<连接名>`，显示在连接卡片上；连接改名或用「切换连接」换网关时 ID 随之改变，引用它的 Agent Profile 会自动改用新 ID。
 
 ## 配置与行为说明
 
