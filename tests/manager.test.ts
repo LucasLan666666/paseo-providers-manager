@@ -802,3 +802,63 @@ test("providers from before the pm- prefix move to pm- ids with their profiles",
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("unmanaged ppm- providers are left untouched and multi-hop renames follow profiles", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ppm-chain-"));
+  const id = "357872e9-baa5-482b-aac7-76fb66473b58";
+  const other = "457872e9-baa5-482b-aac7-76fb66473b58";
+  try {
+    await writeFile(
+      join(root, "state.json"),
+      JSON.stringify({
+        version: 2,
+        owner: "owner",
+        connections: [
+          {
+            id, name: "Relay A", url: "http://127.0.0.1:9/v1", protocol: "chat",
+            catalogProvider: "", hasKey: true, key: "k", lastRefresh: Date.now(), error: null,
+            models: [{ id: "m1", label: "m1", listed: true }],
+          },
+          {
+            id: other, name: "Relay B", url: "http://127.0.0.1:9/v1", protocol: "chat",
+            catalogProvider: "", hasKey: true, key: "k", lastRefresh: Date.now(), error: null,
+            models: [{ id: "m1", label: "m1", listed: true }],
+          },
+        ],
+        bindings: [{ agent: "pi", connection: id, selected: ["m1"] }],
+      }),
+      { mode: 0o600 },
+    );
+    const config = {
+      providers: {
+        [`ppm-pi-${id}`]: { enabled: true, env: { PPM_OWNER: "owner", PPM_GENERATION: join(root, "old") } },
+        "ppm-pi-relay-b": { enabled: true, env: { PPM_OWNER: "someone-else" } },
+      } as Record<string, unknown>,
+      agentProfiles: [
+        { id: "mine", provider: `ppm-pi-${id}`, model: "ppm/m1" },
+        { id: "foreign", provider: "ppm-pi-relay-b", model: "x" },
+      ],
+    };
+    const api = {
+      config: {
+        get: async () => ({ config: structuredClone(config) }),
+        patch: async (patch: { providers: Record<string, unknown>; removeProviders: string[]; agentProfiles?: typeof config.agentProfiles }) => {
+          Object.assign(config.providers, patch.providers);
+          for (const key of patch.removeProviders) delete config.providers[key];
+          if (patch.agentProfiles) config.agentProfiles = patch.agentProfiles;
+        },
+      },
+    } as unknown as PaseoApi;
+    // Move binding before v2→v3 migration commits: profile must follow the 2-hop chain
+    // ppm-pi-<uuid> → pm-pi-relay-a → pm-pi-relay-b, while foreign ppm-pi-relay-b stays untouched.
+    const result = await new Manager(root).action({ type: "moveBinding", agent: "pi", connection: id, to: other }, api);
+    assert.match(result.message, /1 个 Agent Profile/);
+    assert.deepEqual(Object.keys(config.providers).sort(), ["pm-pi-relay-b", "ppm-pi-relay-b"]);
+    assert.deepEqual(config.agentProfiles, [
+      { id: "mine", provider: "pm-pi-relay-b", model: "ppm/m1" },
+      { id: "foreign", provider: "ppm-pi-relay-b", model: "x" },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

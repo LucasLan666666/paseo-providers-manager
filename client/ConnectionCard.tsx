@@ -60,7 +60,7 @@ export function BoundConnectionCard({
   onRefresh: () => void;
   onTest: () => void;
   onDelete: () => void;
-  /** Point this agent's provider at another connection (the id stays). */
+  /** Point this agent's provider at another connection (profiles follow the new id). */
   onMove: () => void;
   /** Remove the connection from this agent only. */
   onUnbind: () => void;

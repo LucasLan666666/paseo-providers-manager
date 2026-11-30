@@ -261,7 +261,7 @@ export class Manager {
             );
           const name = action.name.trim();
           if (!name) throw new Error(L("请输入连接名称。", "Enter a connection name."));
-          // Provider ids are ppm-<agent>-<slug of the name>, so slugs must differ.
+          // Provider ids are pm-<agent>-<slug of the name>, so slugs must differ.
           const slug = connectionSlug(name);
           const clash = next.connections.find((c) => c.id !== action.id && connectionSlug(c.name) === slug);
           if (clash)
@@ -460,7 +460,7 @@ export class Manager {
           if (dropped.length) {
             message += L(
               `\n${dropped.length} 个模型在新连接上不存在，已取消选择：${dropped.slice(0, 5).join("、")}${dropped.length > 5 ? " 等" : ""}`,
-              `\n${count(dropped.length, "model is", "models are")} not offered by the new connection and were deselected: ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? " and more" : ""}`,
+              `\n${dropped.length === 1 ? "1 model is not offered by the new connection and was deselected" : `${dropped.length} models are not offered by the new connection and were deselected`}: ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? " and more" : ""}`,
             );
             level = "warning";
           }

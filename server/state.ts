@@ -61,7 +61,7 @@ export function initialState(): State {
 }
 
 /**
- * Version 3 derives provider ids from connection names (ppm-<agent>-<slug>)
+ * Version 3 derives provider ids from connection names (pm-<agent>-<slug>)
  * instead of connection ids. The old ids are retired: `renamed` maps them to
  * the new ones so the next config patch moves the Paseo agent profiles that
  * use them. Names whose slugs clash get a number appended.
@@ -70,11 +70,32 @@ export function migrateState(raw: StateV1 | StateV2 | State): State {
   if (raw.version === 3) return raw;
   const v2 = raw.version === 1 ? migrateV1(raw) : raw;
   if (v2.version !== 2) throw new Error(L("此管理器数据版本无法读取。", "This version of the manager data cannot be read."));
+  const usedSlugs = new Set<string>();
   const connections: SavedConnection[] = [];
   for (const connection of v2.connections) {
     let name = connection.name;
-    for (let index = 2; connections.some((other) => connectionSlug(other.name) === connectionSlug(name)); index += 1)
-      name = `${connection.name} ${index}`;
+    let slug = connectionSlug(name);
+    if (usedSlugs.has(slug)) {
+      for (let index = 2; ; index += 1) {
+        const suffix = ` ${index}`;
+        const candidate = `${connection.name}${suffix}`;
+        if (!usedSlugs.has(connectionSlug(candidate))) {
+          name = candidate;
+          slug = connectionSlug(name);
+          break;
+        }
+        // When a long name already fills the 40-char slug cap, appending to the
+        // raw name gets truncated away; shorten the base slug to fit the suffix.
+        const base = slug.slice(0, Math.max(1, 40 - suffix.length)).replace(/-+$/, "");
+        const trimmed = `${base}${suffix}`;
+        if (!usedSlugs.has(connectionSlug(trimmed))) {
+          name = trimmed;
+          slug = connectionSlug(name);
+          break;
+        }
+      }
+    }
+    usedSlugs.add(slug);
     connections.push({ ...connection, name });
   }
   const state: State = { version: 3, owner: v2.owner, connections, bindings: v2.bindings };

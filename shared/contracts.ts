@@ -101,7 +101,7 @@ const probe = z.object({
 export const connectionSchema = z.object({
   id: z.uuid(),
   name: id,
-  /** Derived from the name by the server; agents' provider ids are ppm-<agent>-<slug>. */
+  /** Derived from the name by the server; agents' provider ids are pm-<agent>-<slug>. */
   slug: z.string().regex(SLUG_PATTERN),
   url: z.string(),
   protocol,
@@ -195,7 +195,7 @@ const action = z.discriminatedUnion("type", [
     models: z.array(id).min(1).max(200),
   }),
   z.object({ type: z.literal("testConnection"), connection }),
-  /** Point the agent's binding at another connection; its provider id stays. */
+  /** Point the agent's binding at another connection; its provider id follows the new name. */
   z.object({ type: z.literal("moveBinding"), agent, connection, to: connection }),
   /** Remove the agent's binding and its Paseo provider. */
   z.object({ type: z.literal("removeBinding"), agent, connection }),

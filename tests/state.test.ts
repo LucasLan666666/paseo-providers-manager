@@ -290,3 +290,62 @@ test("connection slugs: lowercase ASCII words, Chinese as pinyin", () => {
   assert.equal(long, "a".repeat(39));
   for (const slug of ["tokenapi-guomo", "gateway", "my-gateway", long]) assert.match(slug, SLUG_PATTERN);
 });
+
+test("version-2 migration disambiguates long names that fill the 40-char slug cap", () => {
+  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+  const connection = (id: string, name: string) =>
+    ({ id, name, url: "https://x.test/v1", protocol: "chat" as const, catalogProvider: "", hasKey: false, key: "", lastRefresh: null, error: null, models: [] });
+  const prefix = "production-gateway-endpoint-cluster-east"; // 40 chars
+  const migrated = migrateState({
+    version: 2,
+    owner: "owner",
+    connections: [
+      connection(a, `${prefix}-one`),
+      connection(b, `${prefix}-two`),
+      connection(c, `${prefix}-three`),
+    ],
+    bindings: [
+      { agent: "pi", connection: a, selected: ["m"] },
+      { agent: "pi", connection: b, selected: ["m"] },
+      { agent: "pi", connection: c, selected: ["m"] },
+    ],
+  });
+  const slugs = migrated.connections.map((conn) => connectionSlug(conn.name));
+  assert.equal(new Set(slugs).size, 3);
+  for (const slug of slugs) assert.match(slug, SLUG_PATTERN);
+});
+
+test("Storage.commit does not falsely succeed when an agentProfiles-only patch fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ppm-settle-profiles-"));
+  const state = initialState();
+  try {
+    const api = {
+      config: {
+        get: async () => ({
+          config: {
+            providers: {},
+            agentProfiles: [{ id: "p1", provider: "ppm-pi-old" }],
+          },
+        }),
+        patch: async () => {
+          throw new Error("daemon rejected");
+        },
+      },
+    } as unknown as PaseoApi;
+    const store = new Storage(root);
+    await assert.rejects(
+      store.commit(
+        state,
+        {
+          providers: {},
+          removeProviders: [],
+          agentProfiles: [{ id: "p1", provider: "pm-pi-new" }] as never,
+        },
+        api,
+      ),
+      /Paseo 未应用 provider 配置/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

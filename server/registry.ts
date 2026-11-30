@@ -178,12 +178,26 @@ export async function preparePatch(
   // Ids generated before the "pm-" prefix (ppm-<agent>-<slug>) move the same way.
   for (const id of wanted.keys()) {
     const legacy = legacyProviderId(id);
-    if (!Object.hasOwn(renamed, legacy) && config.providers[legacy]) renamed[legacy] = id;
+    const legacyEnv = config.providers[legacy]?.env as Record<string, string> | undefined;
+    if (!Object.hasOwn(renamed, legacy) && legacyEnv?.PPM_OWNER === next.owner) renamed[legacy] = id;
   }
+  const resolveRenamed = (provider: string) => {
+    let id = provider;
+    const seen = new Set<string>([id]);
+    while (Object.hasOwn(renamed, id)) {
+      const nextId = renamed[id];
+      if (seen.has(nextId)) break;
+      seen.add(nextId);
+      id = nextId;
+    }
+    return id === provider ? undefined : id;
+  };
   // A switched-off provider keeps its last config under the new id, so its
   // profiles still find it.
   const carried = new Map<string, string>();
-  for (const [from, to] of Object.entries(renamed)) {
+  for (const from of Object.keys(renamed)) {
+    const to = resolveRenamed(from);
+    if (!to) continue;
     const plan = wanted.get(to);
     const source = config.providers[from];
     const env = source?.env as Record<string, string> | undefined;
@@ -191,9 +205,11 @@ export async function preparePatch(
   }
   // References to a replaced id move to its replacement in the same patch that
   // creates it, so nothing points at a missing provider. Only `provider` changes.
-  const exists = (id: string) => wanted.get(id)?.enabled || Boolean(config.providers[id]) || carried.has(id);
+  const isOwned = (id: string) =>
+    (config.providers[id]?.env as Record<string, string> | undefined)?.PPM_OWNER === next.owner;
+  const exists = (id: string) => wanted.get(id)?.enabled || isOwned(id) || carried.has(id);
   const target = (provider: string) => {
-    const id = Object.hasOwn(renamed, provider) ? renamed[provider] : undefined;
+    const id = resolveRenamed(provider);
     return id && wanted.has(id) && exists(id) ? id : undefined;
   };
   const moved = (config.agentProfiles ?? []).filter((profile) => target(profile.provider)).length;
@@ -217,8 +233,7 @@ export async function preparePatch(
     return null;
   for (const alias of [
     ...removeProviders,
-    ...changed.map(([id]) => id),
-    ...disable,
+    ...wanted.keys(),
   ]) {
     const entry = config.providers[alias];
     const env = entry?.env as Record<string, string> | undefined;

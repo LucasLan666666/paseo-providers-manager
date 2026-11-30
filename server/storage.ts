@@ -49,12 +49,20 @@ export class Storage {
         // A kept provider is only switched off: compare `enabled` as well.
         return (
           env?.PPM_GENERATION ===
-            (entry.env as Record<string, string>).PPM_GENERATION &&
+            (entry.env as Record<string, string> | undefined)?.PPM_GENERATION &&
           (config.providers[id]?.enabled ?? true) === (entry.enabled ?? true)
         );
       }) &&
       (pending.patch.removeProviders ?? []).every(
         (id) => !config.providers[id],
+      ) &&
+      (pending.patch.agentProfiles ?? []).every((profile) =>
+        config.agentProfiles?.some(
+          (current) => current.id === profile.id && current.provider === profile.provider,
+        ),
+      ) &&
+      (pending.patch.metadataGeneration?.providers ?? []).every(
+        (entry, index) => config.metadataGeneration?.providers?.[index]?.provider === entry.provider,
       );
     if (matches) await atomicJson(this.statePath, migrateState(pending.next));
     await rm(this.pendingPath, { force: true });
