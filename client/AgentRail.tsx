@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { agentSummary, type AgentDescriptor } from "./derive";
 import { protocolLabel } from "./format";
 import { useLayout, useTokens, useTr, withAlpha } from "./ui";
-import { AGENT_SVGS } from "./agentIcons";
+import { AGENT_SVGS } from "../shared/agentIcons";
 
 const AGENT_ICON: Record<AgentId, string> = {
   claude: "Bot",

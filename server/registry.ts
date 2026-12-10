@@ -1,3 +1,4 @@
+import { AGENT_SVGS } from "../shared/agentIcons";
 import type { PaseoApi } from "./types";
 import type { ProviderPatch } from "./types";
 import { createHash } from "node:crypto";
@@ -266,6 +267,7 @@ export async function preparePatch(
             });
       providers[id] = {
         ...settings,
+        iconSvg: AGENT_SVGS[binding.agent],
         enabled: true,
         label: `${agents.find((a) => a.id === binding.agent)!.label} · ${conn.name}`,
         // Paseo deep-merges provider entries, so a removed key must be written as

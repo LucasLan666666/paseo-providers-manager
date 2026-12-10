@@ -1,4 +1,4 @@
-import type { AgentId } from "../shared/contracts";
+import type { AgentId } from "./contracts";
 
 /**
  * Paseo's own agent icons, so the rail matches the app. Generated from the SVGs
