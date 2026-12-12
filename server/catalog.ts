@@ -166,19 +166,27 @@ export async function discover(
     throw new CatalogError("network", T("当前运行环境不支持网络请求。", "This runtime cannot make network requests."));
   }
 
-  const models = await collectModels(
-    base,
-    protocol,
-    requestHeaders(protocol, key),
-    fetchImpl,
-    options,
-  );
+  const headers = requestHeaders(protocol, key);
+  let listBase = base;
+  let models: Model[];
+  try {
+    models = await collectModels(base, protocol, headers, fetchImpl, options);
+  } catch (error) {
+    // Gateways such as DeepSeek serve Anthropic messages under a sub-path
+    // (`https://api.deepseek.com/anthropic`) but list models only at the host
+    // root. The entered URL must stay the messages base, so on a 404 retry the
+    // model list at the origin.
+    const fallbacks = anthropicRootFallbacks(base, protocol);
+    if (!(error instanceof CatalogError) || error.status !== 404 || fallbacks.length === 0) throw error;
+    models = await retryAtRoot(fallbacks, error, protocol, headers, fetchImpl, options);
+    listBase = new URL(base.origin);
+  }
 
   if (models.some((model) => !model.context || !model.output)) {
     const catalog = await readCatalog(catalogProvider, fetchImpl, options);
     if (catalog !== undefined && catalog !== null) {
       const provider =
-        catalogProvider !== "" ? catalogProvider : inferCatalogProvider(catalog, base);
+        catalogProvider !== "" ? catalogProvider : inferCatalogProvider(catalog, base) ?? (listBase === base ? undefined : inferCatalogProvider(catalog, listBase));
       if (provider !== undefined) applyCatalog(models, catalog, provider);
     }
   }
@@ -253,6 +261,32 @@ function isLocalHost(hostPart: string): boolean {
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
   if (/^f[cd][0-9a-f]{2}:/i.test(host)) return true;
   return false;
+}
+
+/** Origin-rooted model lists to try when a sub-path Anthropic base has none. */
+function anthropicRootFallbacks(base: URL, protocol: Protocol): URL[] {
+  if (protocol !== "anthropic") return [];
+  const path = base.pathname.replace(/\/+$/, "").replace(/\/v1$/, "");
+  if (path === "" || path.endsWith("/models")) return [];
+  return [new URL("/v1/models", base.origin), new URL("/models", base.origin)];
+}
+
+async function retryAtRoot(
+  fallbacks: URL[],
+  original: CatalogError,
+  protocol: Protocol,
+  headers: Record<string, string>,
+  fetchImpl: typeof fetch,
+  options: DiscoverOptions,
+): Promise<Model[]> {
+  for (const url of fallbacks) {
+    try {
+      return await collectModels(url, protocol, headers, fetchImpl, options);
+    } catch (error) {
+      if (!(error instanceof CatalogError) || error.status !== 404) throw error;
+    }
+  }
+  throw original;
 }
 
 function initialModelsUrl(base: URL, protocol: Protocol): URL {

@@ -148,7 +148,7 @@ paseo plugin ls
 ### 网关地址规则
 
 - **OpenAI 兼容协议**（`chat`、`responses`）：地址按填写的**原样使用**，插件不会自动补 `/v1`。
-- **Anthropic 与 Gemini 协议**（`anthropic`、`gemini`）：既可填写主机根地址，也可带版本路径；适配器会按各自客户端约定补全 API 路径（`/v1/messages`、`/v1beta/models`）。
+- **Anthropic 与 Gemini 协议**（`anthropic`、`gemini`）：既可填写主机根地址，也可带版本路径；适配器会按各自客户端约定补全 API 路径（`/v1/messages`、`/v1beta/models`）。若网关把 Anthropic 接口放在子路径下（如 DeepSeek 的 `https://api.deepseek.com/anthropic`），请填写带子路径的地址；该子路径下取不到模型列表时，会自动改从主机根的 `/v1/models`、`/models` 获取。
 
 ### 模型上限、默认值与自动刷新
 

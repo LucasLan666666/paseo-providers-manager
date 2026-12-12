@@ -148,7 +148,7 @@ paseo plugin ls
 ### Gateway URL conventions
 
 - **OpenAI-compatible protocols** (`chat`, `responses`): URLs are used **exactly as entered**. The plugin never appends `/v1` automatically.
-- **Anthropic & Gemini protocols** (`anthropic`, `gemini`): Accept either the host root or a versioned base URL; the adapter appends their standard API paths (`/v1/messages`, `/v1beta/models`) as expected by their clients.
+- **Anthropic & Gemini protocols** (`anthropic`, `gemini`): Accept either the host root or a versioned base URL; the adapter appends their standard API paths (`/v1/messages`, `/v1beta/models`) as expected by their clients. If a gateway serves Anthropic under a sub-path (e.g. DeepSeek's `https://api.deepseek.com/anthropic`), enter that sub-path URL; when no model list exists there, discovery falls back to the host root `/v1/models` and `/models`.
 
 ### Model limits, defaults & refreshes
 

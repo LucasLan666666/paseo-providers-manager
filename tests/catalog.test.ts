@@ -678,3 +678,25 @@ test("an output listed as equal to the context is not applied from an exact prov
     { id: "k", label: "k", listed: true, context: { value: 262144, source: "catalog" } },
   ]);
 });
+
+test("anthropic sub-path gateways fall back to the origin model list on 404", async () => {
+  const mock = mockFetch(({ url }) => {
+    if (url.pathname === "/models") return { object: "list", data: [{ id: "deepseek-flash", object: "model" }] };
+    return json({ error: { type: "not_found_error" } }, 404);
+  });
+  const models = await discoverTest(
+    connection({ url: "https://api.deepseek.com/anthropic", protocol: "anthropic" }),
+    { fetch: mock.fetch },
+  );
+  assert.deepEqual(mock.calls.map((c) => c.url.pathname), ["/anthropic/v1/models", "/v1/models", "/models"]);
+  assert.deepEqual(models.map((m) => m.id), ["deepseek-flash"]);
+});
+
+test("anthropic root URLs do not retry after a 404", async () => {
+  const mock = mockFetch(() => json({}, 404));
+  await assert.rejects(
+    discoverTest(connection({ url: "https://api.anthropic.com", protocol: "anthropic" }), { fetch: mock.fetch }),
+    (error) => error instanceof CatalogError && error.status === 404,
+  );
+  assert.equal(mock.calls.length, 1);
+});
