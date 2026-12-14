@@ -7,8 +7,8 @@
 - **Claude Code**：Anthropic Messages 网关。只有 Claude Code 不认识的模型，或手动填写的值，才会写入上限。
 - **Codex**：OpenAI Responses 网关。精确匹配 Codex 内置表的模型保留其上限和推理强度档位；按连接配置的别名映射、允许档位和手动值写入生成的模型目录。
 - **GitHub Copilot**：Chat Completions、Responses 或 Anthropic Messages 网关，通过 Copilot CLI 的 providers 配置。
-- **OpenCode**：Chat Completions、Responses 或 Anthropic Messages 网关，逐模型上限、能力与密钥写入私有文件，并在打开会话时按连接注入以隔离多个网关。
-- **Pi / Oh My Pi**：Chat Completions、Responses 或 Anthropic Messages 网关，逐模型写入上下文窗口、最大输出和能力。
+- **OpenCode**：Chat Completions、Responses 或 Anthropic Messages 网关，逐模型上限、能力与密钥写入私有文件，并在打开会话时按连接注入以隔离多个网关。推理模型提供 OpenCode 自己为该模型推导的思考档位。
+- **Pi / Oh My Pi**：Chat Completions、Responses 或 Anthropic Messages 网关，逐模型写入上下文窗口、最大输出和能力。推理模型提供思考档位：Pi 使用其标准档位，Oh My Pi 使用它为每个模型报告的档位。
 - **Antigravity**：Gemini 兼容网关 + 原生 agy ACP 会话。agy ACP 的模型选择器只接受它内置的模型名（例如 `gemini-4-argon`、`gemini-3.1-pro`，可带 `-low/-medium/-high/-xhigh`）；插件会把网关模型映射到这些名称。在 Paseo 会话中可选择当前模型支持的思考深度。
 - **fx**：Chat Completions、Responses 或 Anthropic Messages 网关，写入 fx 的 `settings.json`。
 - **Muse Code / Hoplite**：没有可验证的自定义推理网关接口，只能检查并使用各自账号的模型目录。
@@ -48,4 +48,4 @@ OpenAI 兼容网关的地址按填写的原样使用，插件不会自动补 `/v
 
 ## 数据与安全
 
-连接密钥以明文保存于 daemon 主机的受限数据目录 `$PASEO_HOME/plugin-data/paseo-providers-manager/`，相应 CLI 的启动配置也可能在 Paseo 配置或生成的本地文件中包含密钥。已保存的密钥不会返回管理页。网关收到目录请求、测试请求和所选 Agent 发出的模型请求；复制连接时只有同一域名和端口才会沿用原密钥。models.dev 请求使用独立的无凭据连接。启用的组合会在 Paseo 中生成独立的 provider，名称包含 Agent 和连接名称；生成目录在配置变化后保留一段时间，避免正在运行的会话立即失去配置，之后由插件清理。
+连接密钥以明文保存于 daemon 主机的受限数据目录 `$PASEO_HOME/plugin-data/paseo-providers-manager/`，相应 CLI 的启动配置也可能在 Paseo 配置或生成的本地文件中包含密钥。已保存的密钥不会返回管理页。网关收到目录请求、测试请求和所选 Agent 发出的模型请求；复制连接时只有同一域名和端口才会沿用原密钥。models.dev 请求使用独立的无凭据连接。为了得知模型支持哪些思考档位，生成 OpenCode 或 Oh My Pi 的 provider 时，插件会运行一次本机已安装的 `opencode` 或 `omp` 来列出模型；运行时使用占位密钥而非网关密钥，并关闭技能、标题生成和 MCP eval 命名空间，列出模型不会向网关发送请求。CLI 无法应答时，这些模型暂不显示思考档位，插件会在下一次修改时再次读取。启用的组合会在 Paseo 中生成独立的 provider，名称包含 Agent 和连接名称；生成目录在配置变化后保留一段时间，避免正在运行的会话立即失去配置，之后由插件清理。
