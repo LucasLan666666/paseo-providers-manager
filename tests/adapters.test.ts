@@ -1,9 +1,10 @@
-import test from "node:test";
+import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildProvider } from "../server/adapters";
+import { probeOmpModels } from "../server/omp-probe";
 import { codexCatalog } from "../server/adapter-codex";
 import type { CodexModelInfo } from "../server/codex-catalog";
 import {
@@ -18,6 +19,41 @@ import {
   requireLimits,
   type AdapterConnection,
 } from "../server/adapter-common";
+
+// Tests must not run a locally installed OpenCode/OMP unless they provide a fake one.
+const probesSetting = process.env.PPM_DISABLE_AGENT_PROBES;
+before(() => {
+  process.env.PPM_DISABLE_AGENT_PROBES = "1";
+});
+after(() => restoreEnv("PPM_DISABLE_AGENT_PROBES", probesSetting));
+
+function restoreEnv(name: string, value: string | undefined) {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+/**
+ * Run `body` with a fake agent CLI first on PATH and probing enabled. The script
+ * gets the arguments in $@ and its environment; POSIX shells only.
+ */
+async function withFakeCli<T>(name: string, script: string, body: (root: string) => Promise<T>): Promise<T> {
+  const root = await mkdtemp(join(tmpdir(), `ppm-fake-${name}-`));
+  const saved = { path: process.env.PATH, probes: process.env.PPM_DISABLE_AGENT_PROBES };
+  try {
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin", name), `#!/bin/sh\n${script}\n`);
+    await chmod(join(root, "bin", name), 0o755);
+    process.env.PATH = `${join(root, "bin")}:${saved.path ?? ""}`;
+    delete process.env.PPM_DISABLE_AGENT_PROBES;
+    return await body(root);
+  } finally {
+    restoreEnv("PATH", saved.path);
+    restoreEnv("PPM_DISABLE_AGENT_PROBES", saved.probes);
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const reasoningCaps = { reasoning: true, image: false, tools: true };
 
 const models = [
   { id: "model-a", label: "Model A", context: 64000, output: 4096 },
@@ -187,6 +223,246 @@ test("writes native configs and per-model limits", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("Pi publishes its thinking levels for reasoning chat models only", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ppm-adapters-pi-thinking-"));
+  const list = [
+    { ...models[0], caps: reasoningCaps },
+    { id: "model-b", label: "Model B", context: 64000, output: 4096, caps: { ...reasoningCaps, reasoning: false } },
+    { id: "embed", label: "Embed", context: 64000, output: 4096, chat: false, caps: reasoningCaps },
+  ];
+  try {
+    const pi = await buildProvider("pi", connection("chat"), list, join(root, "pi"));
+    assert.deepEqual(pi.models[0].thinkingOptions?.map((option) => option.id), ["off", "minimal", "low", "medium", "high"]);
+    assert.equal(pi.models[0].thinkingOptions?.find((option) => option.isDefault)?.id, "medium");
+    assert.equal(pi.models[1].thinkingOptions, undefined);
+    assert.equal(pi.models[2].thinkingOptions, undefined);
+    assert.equal(pi.incomplete, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A fake `omp --mode rpc`: announces ready (with protocol v2 unless FAKE_OMP=v1),
+ * answers negotiate_protocol and get_available_models, logs argv, the key it saw
+ * and each request, and exits on stdin EOF like OMP. Like OMP, a response over
+ * 1 MiB is sent as 256 KiB rpc_chunk frames under v2. FAKE_OMP=noise sends junk
+ * first, big pads the list with 1.5 MiB of other providers' models, overflow
+ * sends a chunk set larger than it declares, error answers success:false, exit
+ * quits right after answering, hang never answers.
+ */
+const ompScript = (models: unknown) => `exec node -e '
+const fs = require("fs");
+const mode = process.env.FAKE_OMP || "v2";
+const log = (line) => fs.appendFileSync("seen.log", line + "\\n");
+log("argv " + process.argv.slice(1).join(" "));
+log("key " + process.env.PPM_GATEWAY_KEY);
+const out = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+let v2 = false;
+if (mode === "noise") { process.stdout.write("null\\n[]\\nnot json\\n"); out({ type: "extension_ui_request", id: "ppm-models" }); }
+if (mode !== "hang") out({ type: "ready", protocolVersion: 1, supportedProtocolVersions: mode === "v1" ? [1] : [1, 2] });
+let buffer = "";
+process.stdin.on("data", (data) => {
+  buffer += data;
+  let at;
+  while ((at = buffer.indexOf("\\n")) >= 0) {
+    const request = JSON.parse(buffer.slice(0, at));
+    buffer = buffer.slice(at + 1);
+    log("request " + request.type);
+    if (request.type === "negotiate_protocol") { v2 = true; out({ type: "response", id: request.id, command: request.type, success: true, data: { protocolVersion: 2 } }); continue; }
+    if (request.type !== "get_available_models") continue;
+    const response = mode === "error"
+      ? { type: "response", id: request.id, command: request.type, success: false, error: "boom" }
+      : { type: "response", id: request.id, command: request.type, success: true, data: { models: JSON.parse(process.env.FAKE_MODELS) } };
+    if (mode === "big") for (let i = 0; i < 3000; i++) response.data.models.push({ provider: "other", id: "pad-" + i, name: "x".repeat(500) });
+    const bytes = Buffer.from(JSON.stringify(response));
+    if (v2 && (bytes.length > 1024 * 1024 || mode === "overflow")) {
+      const size = 256 * 1024;
+      const count = Math.ceil(bytes.length / size);
+      const declared = mode === "overflow" ? 10 : bytes.length;
+      for (let index = 0; index < count; index++)
+        out({ type: "rpc_chunk", chunkId: "c1", index, count, byteLength: declared, data: bytes.subarray(index * size, (index + 1) * size).toString("base64") });
+    } else out(response);
+    if (mode === "exit") process.exit(0);
+  }
+});
+process.stdin.on("end", () => { log("eof"); process.exit(0); });
+' -- "$@"`;
+
+async function withFakeOmp<T>(
+  mode: string,
+  reported: unknown,
+  body: (root: string, seen: () => Promise<string>) => Promise<T>,
+  logDir = "omp",
+) {
+  const saved = { mode: process.env.FAKE_OMP, models: process.env.FAKE_MODELS };
+  process.env.FAKE_OMP = mode;
+  process.env.FAKE_MODELS = JSON.stringify(reported);
+  try {
+    return await withFakeCli("omp", ompScript(reported), async (root) => {
+      const dir = join(root, "omp");
+      // The adapter runs OMP next to its extension (dir/omp); direct calls use dir.
+      const seen = () => readFile(join(dir, logDir, "seen.log"), "utf8");
+      return body(dir, seen);
+    });
+  } finally {
+    restoreEnv("FAKE_OMP", saved.mode);
+    restoreEnv("FAKE_MODELS", saved.models);
+  }
+}
+
+const ompModels = (...ids: string[]) =>
+  ids.map((id) => ({ id, label: id, context: 64000, output: 4096, caps: reasoningCaps }));
+const thinkingView = (built: { models: Array<{ thinkingOptions?: Array<{ id: string; isDefault?: boolean }> }> }) =>
+  built.models.map((model) => model.thinkingOptions?.map((option) => option.id + (option.isDefault ? "*" : "")));
+
+const reportedModels = [
+  { provider: "ppm", id: "model-a", reasoning: true, thinking: { efforts: ["low", "high", "max"], defaultLevel: "max" } },
+  { provider: "ppm", id: "model-b", reasoning: true, thinking: { efforts: ["minimal", "low", "medium", "high", "xhigh"] } },
+  { provider: "ppm", id: "model-c", reasoning: true },
+  { provider: "ppm", id: "model-d", reasoning: false, thinking: { efforts: ["low"] } },
+  { provider: "other", id: "model-a", reasoning: true, thinking: { efforts: ["off"] } },
+];
+
+test("OMP publishes the efforts OMP reports per model over RPC v2, with a placeholder key", async () => {
+  await withFakeOmp("v2", reportedModels, async (dir, seen) => {
+    const built = await buildProvider("omp", connection("responses"), ompModels("model-a", "model-b", "model-c", "model-d"), dir);
+    assert.deepEqual(thinkingView(built), [
+      ["auto", "low", "high", "max*"],
+      ["auto", "minimal*", "low", "medium", "high", "xhigh"],
+      // Reported without efforts (older OMP): Paseo's full set with medium.
+      ["auto", "off", "minimal", "low", "medium*", "high", "xhigh", "max"],
+      // OMP says reasoning is off.
+      undefined,
+    ]);
+    assert.equal(built.incomplete, undefined);
+    // Give the fake time to see EOF and log it.
+    for (let tries = 0; tries < 50 && !(await seen()).includes("eof"); tries++) await new Promise((r) => setTimeout(r, 20));
+    const log = await seen();
+    assert.match(
+      log,
+      /^argv -e \S+ppm-extension\.mjs --mode rpc --no-session --no-skills --no-title --no-extensions --config (\S+ppm-probe\.yml)$/m,
+    );
+    const overlay = /--config (\S+)$/m.exec(log)![1];
+    assert.equal(await readFile(overlay, "utf8"), "mcp:\n  evalNamespaces: false\n", "the overlay turns off MCP eval namespaces");
+    assert.match(log, /^key ppm-probe$/m, "the probe never gets the real key");
+    assert.match(log, /request negotiate_protocol\nrequest get_available_models\neof/);
+  });
+});
+
+test("OMP probing works with protocol v1, junk output, an immediate exit and a chunked large list", async () => {
+  for (const mode of ["v1", "noise", "exit", "big"]) {
+    await withFakeOmp(mode, reportedModels, async (dir) => {
+      const built = await buildProvider("omp", connection("responses"), ompModels("model-a"), dir);
+      assert.deepEqual(thinkingView(built), [["auto", "low", "high", "max*"]], mode);
+      assert.equal(built.incomplete, undefined, mode);
+    });
+  }
+});
+
+test("OMP publishes no unverified levels and asks to be regenerated when it cannot confirm them", async () => {
+  // A model OMP did not report, malformed efforts, an error response and an
+  // oversized chunk set.
+  const malformed = [...reportedModels, { provider: "ppm", id: "bad", reasoning: true, thinking: { efforts: "low" } }];
+  for (const [mode, models] of [
+    ["v2", ["model-a", "missing"]],
+    ["v2", ["model-a", "bad"]],
+    ["error", ["model-a"]],
+    ["overflow", ["model-a"]],
+  ] as const) {
+    await withFakeOmp(mode, malformed, async (dir) => {
+      const built = await buildProvider("omp", connection("responses"), ompModels(...models), dir);
+      assert.equal(built.incomplete, true, mode);
+      assert.equal(built.models.at(-1)!.thinkingOptions, undefined, mode);
+    });
+  }
+  await withFakeCli("omp", "exit 1", async (root) => {
+    const built = await buildProvider("omp", connection("chat"), ompModels("model-a"), root);
+    assert.equal(built.models[0].thinkingOptions, undefined);
+    assert.equal(built.incomplete, true);
+  });
+});
+
+// Logs next to its bin/ directory: the probe runs in a throwaway directory.
+test("an OMP that never answers times out and is stopped", async () => {
+  await withFakeOmp("hang", [], async (dir, seen) => {
+    await mkdir(dir, { recursive: true });
+    const started = Date.now();
+    const result = await probeOmpModels(join(dir, "ext.mjs"), "ppm", { cwd: dir, env: process.env, timeoutMs: 300 });
+    assert.equal(result, undefined);
+    assert.ok(Date.now() - started < 5000);
+    // stdin EOF lets it exit; the log shows it did.
+    for (let tries = 0; tries < 100 && !(await seen().catch(() => "")).includes("eof"); tries++)
+      await new Promise((r) => setTimeout(r, 20));
+    assert.match(await seen(), /eof/);
+  }, ".");
+});
+
+const opencodeScript = (output: string) => `seen="$(dirname "$0")/.."
+echo "$PWD" > "$seen/cwd-seen"
+echo "$@" > "$seen/args-seen"
+printf '%s' "$OPENCODE_CONFIG_CONTENT" > "$seen/config-seen"
+cat <<'EOF'
+${output}
+EOF`;
+
+test("OpenCode publishes the variants OpenCode derives, ignoring noise and bad records", async () => {
+  const output = [
+    "Warning: using cached model metadata",
+    "ppm/model-a",
+    JSON.stringify({ id: "model-a", variants: { none: {}, low: {}, default: {}, high: {} } }, null, 2),
+    "ppm/vendor/model:v1+test",
+    JSON.stringify({ id: "vendor/model:v1+test", variants: { high: {} } }, null, 2).replace(/\n/g, "\r\n"),
+    "ppm/model-b",
+    JSON.stringify({ id: "model-b", variants: {} }, null, 2),
+    "ppm/model-c",
+    JSON.stringify({ id: "model-c", variants: { low: {} } }, null, 2),
+    "ppm/embed",
+    JSON.stringify({ id: "embed", variants: { low: {} } }, null, 2),
+    "ppm/broken",
+    "{ not json",
+  ].join("\n");
+  await withFakeCli("opencode", opencodeScript(output), async (root) => {
+    const dir = join(root, "opencode");
+    const list = [
+      { ...models[0], caps: reasoningCaps },
+      { id: "vendor/model:v1+test", label: "Special", context: 64000, output: 4096, caps: reasoningCaps },
+      { id: "model-b", label: "B", context: 64000, output: 4096, caps: reasoningCaps },
+      { id: "model-c", label: "C", context: 64000, output: 4096, caps: { ...reasoningCaps, reasoning: false } },
+      { id: "embed", label: "Embed", context: 64000, output: 4096, chat: false, caps: reasoningCaps },
+    ];
+    const built = await buildProvider("opencode", connection("responses"), list, dir);
+    assert.deepEqual(built.models[0].thinkingOptions, [
+      { id: "default", label: "Default", isDefault: true },
+      { id: "none", label: "none" },
+      { id: "low", label: "low" },
+      { id: "high", label: "high" },
+    ]);
+    assert.deepEqual(built.models[1].thinkingOptions?.map((option) => option.id), ["default", "high"]);
+    assert.equal(built.models[2].thinkingOptions, undefined, "no variants");
+    assert.equal(built.models[3].thinkingOptions, undefined, "reasoning off");
+    assert.equal(built.models[4].thinkingOptions, undefined, "not a chat model");
+    // The broken record makes the probe incomplete without dropping the others.
+    assert.equal(built.incomplete, true);
+    assert.equal((await readFile(join(root, "args-seen"), "utf8")).trim(), "models ppm --verbose");
+    const cwd = (await readFile(join(root, "cwd-seen"), "utf8")).trim();
+    assert.ok(!cwd.startsWith(dir), "the probe does not run next to the real key file");
+    await assert.rejects(stat(cwd), "the probe directory is removed");
+    const seen = JSON.parse(await readFile(join(root, "config-seen"), "utf8"));
+    assert.equal(seen.provider.ppm.options.apiKey, "ppm-probe");
+    assert.ok(!JSON.stringify(seen).includes("test-key"));
+    assert.deepEqual(Object.keys(seen.provider.ppm.models), list.map((model) => model.id));
+  });
+});
+
+test("OpenCode marks the generation incomplete when the command fails", async () => {
+  await withFakeCli("opencode", "exit 3", async (root) => {
+    const built = await buildProvider("opencode", connection("chat"), [{ ...models[0], caps: reasoningCaps }], root);
+    assert.equal(built.models[0].thinkingOptions, undefined);
+    assert.equal(built.incomplete, true);
+  });
 });
 
 test("unsupported agents fail instead of falling through to another endpoint", async () => {

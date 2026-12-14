@@ -12,8 +12,11 @@ import { Manager } from "../server/manager";
 // No test in this file may reach the internet (models.dev enrichment runs on
 // every refresh). Individual tests can fake models.dev through gateway().
 const nativeFetch = globalThis.fetch;
+const probesSetting = process.env.PPM_DISABLE_AGENT_PROBES;
+const codexCatalogSetting = process.env.PPM_DISABLE_CODEX_CATALOG;
 before(() => {
   process.env.PPM_DISABLE_CODEX_CATALOG = "1";
+  process.env.PPM_DISABLE_AGENT_PROBES = "1";
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return nativeFetch(input, init);
@@ -22,6 +25,13 @@ before(() => {
 });
 after(() => {
   globalThis.fetch = nativeFetch;
+  for (const [name, value] of [
+    ["PPM_DISABLE_AGENT_PROBES", probesSetting],
+    ["PPM_DISABLE_CODEX_CATALOG", codexCatalogSetting],
+  ] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 });
 
 test("catalog refresh, opt-in selection, shared bindings, conflicts, delisting and connection deletion", async () => {
@@ -330,6 +340,23 @@ test("providers are compared against the deployed PPM_FINGERPRINT", async () => 
     assert.equal(env().PPM_GENERATION, first);
     env().PPM_FINGERPRINT = "older-generator";
     await g.manager.action({ type: "fallback", connection, output: 1024 }, g.api);
+    assert.notEqual(env().PPM_GENERATION, first);
+  } finally {
+    await g.close();
+  }
+});
+
+test("a generation whose agent probe failed is rebuilt on the next action", async () => {
+  const g = await gateway(() => [{ id: "m1", context_length: 64000, max_output_tokens: 4096 }]);
+  try {
+    const connection = await g.save("responses", { url: `http://127.0.0.1:${g.port}` });
+    await g.manager.action({ type: "settings", connection, changes: [{ model: "m1", field: "reasoning", value: true }] }, g.api);
+    await g.manager.action({ type: "selection", agent: "omp", connection, selected: ["m1"] }, g.api);
+    const env = () => (g.providers["pm-omp-relay"] as { env: Record<string, string> }).env;
+    // Probes are disabled in this file, so OMP's per-model efforts are unknown.
+    assert.match(env().PPM_FINGERPRINT, /:incomplete$/);
+    const first = env().PPM_GENERATION;
+    await g.manager.action({ type: "fallback", connection, output: 4096 }, g.api);
     assert.notEqual(env().PPM_GENERATION, first);
   } finally {
     await g.close();

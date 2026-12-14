@@ -49,6 +49,12 @@ export interface BuiltProvider {
   disallowedTools?: string[];
   description?: string;
   models: ProviderModelChoice[];
+  /**
+   * Set when an agent CLI could not be asked for per-model metadata (thinking
+   * levels). The provider is still deployed, but marked so the next action
+   * regenerates it instead of treating the fallback as up to date.
+   */
+  incomplete?: boolean;
 }
 
 export const GATEWAY_KEY_ENV = "PPM_GATEWAY_KEY";
