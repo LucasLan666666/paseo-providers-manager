@@ -33,13 +33,15 @@ const hashOf = (value: unknown) =>
  * without private XDG roots, antigravity sharing ~/.gemini.
  * v3: codex publishes per-model thinkingOptions and per-connection alias/effort
  * overrides; opencode stores config & key in private files injected at session open.
+ * v3 (pi, omp) / v4 (opencode): publish per-model thinkingOptions (Paseo does
+ * not fill them in for a provider's own model list).
  */
 const GENERATOR_VERSIONS: Partial<Record<Binding["agent"], number>> = {
   claude: 2,
   codex: 3,
-  pi: 2,
-  omp: 2,
-  opencode: 3,
+  pi: 3,
+  omp: 3,
+  opencode: 4,
   antigravity: 3,
 };
 
@@ -259,12 +261,15 @@ export async function preparePatch(
       dirs.push(dir);
       if (binding.agent === "hoplite")
         throw new Error(L("Hoplite 仅提供云项目的原生模型。", "Hoplite only offers the native models of its cloud project."));
-      const settings =
+      const built =
         binding.agent === "fx"
           ? await fxProvider(conn, models, dir)
           : await buildProvider(binding.agent, conn, models, dir, {
               ...(binding.agent === "codex" && codex ? { codexCatalog: codex } : {}),
             });
+      const incomplete = "incomplete" in built && built.incomplete === true;
+      const settings = { ...built };
+      if ("incomplete" in settings) delete settings.incomplete;
       providers[id] = {
         ...settings,
         iconSvg: AGENT_SVGS[binding.agent],
@@ -277,7 +282,9 @@ export async function preparePatch(
           [GATEWAY_KEY_ENV]: settings.env[GATEWAY_KEY_ENV] ?? "",
           PPM_OWNER: next.owner,
           PPM_GENERATION: dir,
-          PPM_FINGERPRINT: wanted.get(id)!.fingerprint,
+          // An incomplete generation never matches a planned fingerprint, so
+          // the next action builds it again.
+          PPM_FINGERPRINT: wanted.get(id)!.fingerprint + (incomplete ? ":incomplete" : ""),
         },
       };
     }

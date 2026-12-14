@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   anthropicBase,
   assertModels,
@@ -9,12 +9,62 @@ import {
   openAiBase,
   requireLimits,
   writePrivateFile,
+  GATEWAY_KEY_ENV,
   type AdapterConnection,
   type AdapterModel,
   type BuiltProvider,
+  type ProviderModelChoice,
 } from "./adapter-common";
+import { probeOmpModels, type OmpModelInfo } from "./omp-probe";
 
 const PROVIDER = "ppm";
+
+type ThinkingOption = NonNullable<ProviderModelChoice["thinkingOptions"]>[number];
+
+/**
+ * Paseo replaces Pi/OMP's runtime model list with the published one and does
+ * not fill in thinking levels, so publish the levels Paseo itself would derive
+ * from the agent's model list (providers/pi/agent.ts resolvePiThinkingConfig,
+ * providers/omp/map-omp-model.ts resolveOmpThinkingConfig).
+ * Pi: the extension sets no thinkingLevelMap, so xhigh/max are unavailable and
+ * the default is medium. OMP derives per-model efforts itself (e.g. low/high/max
+ * for some families), so they are read from `omp --mode rpc`.
+ */
+const PI_LEVELS = ["off", "minimal", "low", "medium", "high"] as const;
+const OMP_LEVELS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const PROBE_KEY = "ppm-probe";
+
+const option = (id: string, isDefault: boolean): ThinkingOption => ({ id, label: id, ...(isDefault ? { isDefault: true } : {}) });
+
+/** Paseo's resolveOmpThinkingConfig for one model OMP reported. */
+function ompOptions(info: OmpModelInfo): ThinkingOption[] | undefined {
+  if (!info.reasoning) return undefined;
+  const filtered = OMP_LEVELS.filter((id) => info.efforts?.includes(id));
+  // Without per-model efforts (older OMP) Paseo offers the full set.
+  if (!filtered.length) return OMP_LEVELS.map((id) => option(id, id === "medium"));
+  const preferred = info.defaultLevel;
+  const defaultId = preferred && (filtered as readonly string[]).includes(preferred) ? preferred : filtered[0];
+  // `auto` is a session-level OMP mode, never a per-model effort.
+  return ["auto", ...filtered.filter((id) => id !== "auto")].map((id) => option(id, id === defaultId));
+}
+
+const wantsThinking = (model: AdapterModel) => model.chat !== false && model.caps?.reasoning === true;
+
+function withThinking(
+  agent: "pi" | "omp",
+  models: readonly AdapterModel[],
+  omp?: Map<string, OmpModelInfo>,
+): ProviderModelChoice[] {
+  return modelChoices(agent, models).map((choice, index) => {
+    const model = models[index];
+    if (!wantsThinking(model)) return choice;
+    if (agent === "pi") return { ...choice, thinkingOptions: PI_LEVELS.map((id) => option(id, id === "medium")) };
+    // A model OMP did not report gets no unverified levels.
+    const info = omp?.get(model.id);
+    const thinkingOptions = info && ompOptions(info);
+    return thinkingOptions ? { ...choice, thinkingOptions } : choice;
+  });
+}
 
 function apiFor(protocol: AdapterConnection["protocol"]): string {
   if (protocol === "chat") return "openai-completions";
@@ -92,7 +142,7 @@ export async function piProvider(
       // when the gateway genuinely needs no auth.
       PPM_GATEWAY_KEY: connection.key || "ppm-no-key",
     },
-    models: modelChoices("pi", models),
+    models: withThinking("pi", models),
   };
 }
 
@@ -105,12 +155,25 @@ export async function ompProvider(
   assertModels(models);
   const limited = requireLimits("Oh My Pi", models);
   const extension = await writeExtension("omp", connection, limited, dir);
+  const wanted = models.filter(wantsThinking);
+  const thinking = wanted.length
+    ? process.env.PPM_DISABLE_AGENT_PROBES
+      ? undefined
+      : await probeOmpModels(extension, PROVIDER, {
+          cwd: dirname(extension),
+          // A placeholder key: listing models never calls the gateway.
+          env: { ...process.env, [GATEWAY_KEY_ENV]: PROBE_KEY },
+        })
+    : new Map<string, OmpModelInfo>();
+  // Every reasoning model must be confirmed by OMP; otherwise retry on the next action.
+  const complete = wanted.every((model) => thinking?.has(model.id));
   return {
     extends: "omp",
     command: ["omp", "-e", extension],
     env: {
       PPM_GATEWAY_KEY: connection.key || "ppm-no-key",
     },
-    models: modelChoices("omp", models),
+    models: withThinking("omp", models, thinking),
+    ...(complete ? {} : { incomplete: true }),
   };
 }
