@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 /** One gateway model as OMP reports it in get_available_models. */
 export interface OmpModelInfo {
@@ -25,13 +27,33 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * Paseo's own OMP catalog does: wait for `ready`, negotiate RPC protocol v2
  * (chunked frames, so a large model list from the user's other providers still
  * fits) when offered, then send get_available_models. `--no-skills`/`--no-title`
- * stop the startup model calls Paseo's catalog also avoids (other user settings,
- * such as MCP namespace hints, may still start some); `--no-extensions` loads
- * only the given extension. Resolves undefined on any failure; never rejects.
+ * stop the startup model calls Paseo's catalog also avoids, and a `--config`
+ * overlay (which wins over the user's settings) turns off MCP eval namespaces,
+ * whose hint compression would otherwise call the user's smol model;
+ * `--no-extensions` loads only the given extension. Resolves undefined on any
+ * failure; never rejects.
  */
-export function probeOmpModels(
+export async function probeOmpModels(
   extension: string,
   provider: string,
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
+): Promise<Map<string, OmpModelInfo> | undefined> {
+  const overlay = join(options.cwd, "ppm-probe.yml");
+  try {
+    await writeFile(overlay, PROBE_OVERLAY, { mode: 0o600 });
+  } catch {
+    return undefined;
+  }
+  return run(extension, provider, overlay, options);
+}
+
+/** Settings that would make OMP start model calls of its own during a probe. */
+const PROBE_OVERLAY = "mcp:\n  evalNamespaces: false\n";
+
+function run(
+  extension: string,
+  provider: string,
+  overlay: string,
   options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
 ): Promise<Map<string, OmpModelInfo> | undefined> {
   return new Promise((resolve) => {
@@ -42,7 +64,10 @@ export function probeOmpModels(
     try {
       child = spawn(
         "omp",
-        ["-e", extension, "--mode", "rpc", "--no-session", "--no-skills", "--no-title", "--no-extensions"],
+        [
+          "-e", extension, "--mode", "rpc", "--no-session", "--no-skills", "--no-title", "--no-extensions",
+          "--config", overlay,
+        ],
         { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "ignore"] },
       );
     } catch {

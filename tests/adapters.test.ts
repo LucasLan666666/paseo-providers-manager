@@ -341,7 +341,12 @@ test("OMP publishes the efforts OMP reports per model over RPC v2, with a placeh
     // Give the fake time to see EOF and log it.
     for (let tries = 0; tries < 50 && !(await seen()).includes("eof"); tries++) await new Promise((r) => setTimeout(r, 20));
     const log = await seen();
-    assert.match(log, /^argv -e \S+ppm-extension\.mjs --mode rpc --no-session --no-skills --no-title --no-extensions$/m);
+    assert.match(
+      log,
+      /^argv -e \S+ppm-extension\.mjs --mode rpc --no-session --no-skills --no-title --no-extensions --config (\S+ppm-probe\.yml)$/m,
+    );
+    const overlay = /--config (\S+)$/m.exec(log)![1];
+    assert.equal(await readFile(overlay, "utf8"), "mcp:\n  evalNamespaces: false\n", "the overlay turns off MCP eval namespaces");
     assert.match(log, /^key ppm-probe$/m, "the probe never gets the real key");
     assert.match(log, /request negotiate_protocol\nrequest get_available_models\neof/);
   });
